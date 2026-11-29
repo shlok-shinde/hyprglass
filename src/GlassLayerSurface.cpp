@@ -478,8 +478,10 @@ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONIT
         m_surfaceTempFramebuffer = g_pHyprRenderer->createFB("hyprglass-layer-temp");
 
     if (m_surfaceTempFramebuffer->m_size.x != monitorWidth || m_surfaceTempFramebuffer->m_size.y != monitorHeight ||
-        m_surfaceTempFramebuffer->m_drmFormat != tempFormat)
+        m_surfaceTempFramebuffer->m_drmFormat != tempFormat) {
         m_surfaceTempFramebuffer->alloc(monitorWidth, monitorHeight, tempFormat);
+        m_tempHoldsLayer = false;
+    }
 
     m_savedCurrentFB = source;
 
@@ -495,11 +497,42 @@ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONIT
 
     if (std::isfinite(clearBox.x) && std::isfinite(clearBox.y) && std::isfinite(clearBox.w) && std::isfinite(clearBox.h) &&
         clearBox.w > 0.0 && clearBox.h > 0.0) {
-        g_pHyprOpenGL->scissor(ctx, clearBox, false);
+        // Hyprland draws the layer only inside this frame's damage. Clearing the whole box
+        // left the temp FBO holding just that part, and the shader reads it as the panel's
+        // shape: its crisp rim (a pixel inside with a neighbour outside) and the shape field
+        // saw an edge along the damage boundary. A straight bright line then crossed the
+        // panel wherever something beside it redrew (the bar's clock redraws the strip of the
+        // sidebar under the bar's box) and stayed until the panel next redrew whole. So only
+        // what gets redrawn is cleared: the rest still holds the layer from earlier frames,
+        // which is current, since anything that changes there is damaged and redrawn.
+        // Rotated outputs keep the full clear: there the damage and the box are not known
+        // to be in the same space.
+        const bool whole = GlassRenderer::damageCoversBox(clearBox, m_surfaceTempFramebuffer, ctx.m_data.damage);
+        const bool keep  = !whole && m_tempHoldsLayer && m_tempLayerBox == clearBox && m_tempLayerAlpha == alpha && monitor &&
+            monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL;
+
+        CRegion cleared{clearBox};
+        if (keep)
+            cleared.intersect(ctx.m_data.damage);
+
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        for (const auto& rect : cleared.getRects()) {
+            g_pHyprOpenGL->scissor(ctx, CBox{static_cast<double>(rect.x1), static_cast<double>(rect.y1), static_cast<double>(rect.x2 - rect.x1),
+                                             static_cast<double>(rect.y2 - rect.y1)},
+                                   false);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
         g_pHyprOpenGL->scissor(ctx, nullptr);
-    }
+
+        // A partial frame without an earlier whole one to build on holds only part of the
+        // layer: the next frame redraws it whole.
+        m_tempHoldsLayer = whole || keep;
+        m_tempLayerBox   = clearBox;
+        m_tempLayerAlpha = alpha;
+        if (!m_tempHoldsLayer)
+            damageSampleRegion();
+    } else
+        m_tempHoldsLayer = false;
 
     m_redirectedThisFrame = true;
 }
@@ -619,8 +652,11 @@ void CGlassLayerSurface::compositeAndRestore(Render::CRenderContext& ctx, PHLMON
     // damage the pre-surface element sees — see disableSimplification() in
     // GlassLayerPassElement.cpp). Without this flag we'd mask/composite against
     // whatever m_surfaceTempFramebuffer held from an earlier frame.
-    if (!m_redirectedThisFrame)
+    if (!m_redirectedThisFrame) {
+        // the layer drew straight to the screen, so the temp FBO missed this frame's changes
+        m_tempHoldsLayer = false;
         return;
+    }
     m_redirectedThisFrame = false;
 
     auto& shaderManager = g_pGlobalState->shaderManager;

@@ -103,6 +103,12 @@ class CGlassLayerSurface {
     // GlassLayerPassElement.cpp).
     bool         m_redirectedThisFrame = false;
 
+    // The temp FBO holds all of the layer as last drawn, at m_tempLayerBox and m_tempLayerAlpha,
+    // so a frame that redraws part of it clears and redraws only that part (see sampleAndRedirect()).
+    bool         m_tempHoldsLayer = false;
+    CBox         m_tempLayerBox;
+    float        m_tempLayerAlpha = -1.0f;
+
     void damageSampleRegion();
 
     // The cached sample came from the x-ray snapshot: switching x-ray on or off
