@@ -92,7 +92,7 @@ namespace {
         float             pathMs = 0.f;
         int32_t           touchId = -1;
         PHLMONITORREF     touchMonitor;
-        std::vector<PHLMONITORREF> damaged; // monitors the light reached last tick
+        std::optional<CBox> lit; // where the light reached last tick
     } s;
 
     SP<CEventLoopTimer> s_tick;
@@ -120,8 +120,11 @@ namespace {
         return std::min(BLOOM, (r + BLOOM_CAP) / r);
     }
 
+    // How far from the press point the shader draws light: the glow around it ends at
+    // the spill radius, the pressed pane's flat wash at twice that (Shaders.hpp, TOUCH
+    // LIGHT). A little over, for the smoothstep tails and rounding to pixels.
     float reachPx() {
-        return fullRadius() * std::max(s.spread.x, 0.f) + 2.f;
+        return 2.f * fullRadius() * std::max(s.spread.x, 0.f) + 4.f;
     }
 
     PHLMONITOR monitorAt(const Vector2D& pos) {
@@ -131,24 +134,17 @@ namespace {
         return nullptr;
     }
 
-    // Whole monitors, not a box round the light: shell panels that take their
-    // shape from their own pixels rebuild it only where damaged, so a box edge
-    // across one reads as its outline there (and stays, a bright line, once the
-    // light is gone). The light also reaches every pane on the way.
+    // A box round the light, plus last tick's to clear where it was. Shell panels that
+    // take their shape from their own pixels keep it whole across frames that redraw
+    // only part of them (GlassLayerSurface::sampleAndRedirect()), so the box's edge no
+    // longer reads as their outline, and the rest of the screen is left alone.
     void damageReach() {
         const float reach = reachPx();
         const CBox  box{s.pos.x - reach, s.pos.y - reach, reach * 2.0, reach * 2.0};
-        std::vector<PHLMONITORREF> now;
-        for (const auto& monitor : State::monitorState()->monitors())
-            if (monitor && CBox{monitor->m_position, monitor->m_size}.overlaps(box))
-                now.emplace_back(monitor);
-        for (const auto& ref : s.damaged)
-            if (const auto monitor = ref.lock())
-                g_pHyprRenderer->damageMonitor(monitor);
-        for (const auto& ref : now)
-            if (const auto monitor = ref.lock())
-                g_pHyprRenderer->damageMonitor(monitor);
-        s.damaged = std::move(now);
+        if (s.lit)
+            g_pHyprRenderer->damageBox(*s.lit);
+        g_pHyprRenderer->damageBox(box);
+        s.lit = box;
     }
 
     void release();
