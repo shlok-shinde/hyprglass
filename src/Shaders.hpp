@@ -297,9 +297,36 @@ float getBevelSDF(vec2 uv) {
 // SHAPE FROM COVERAGE (alpha-mask layers)
 // ============================================================================
 
+float maskAlphaAt(vec2 uv) {
+    return texture(maskTex, clamp(uv * maskUVScale + maskUVOffset, 0.001, 0.999)).a;
+}
+
+// How much of the pixel at uv the shape covers, 0..1. The shell draws its
+// panels anti-aliased: a pixel on a rounded outline has the panel's alpha times
+// the share of it the panel covers. Cut at the threshold, every pixel the
+// outline touched became whole glass, and each corner a staircase. On the
+// outline (a neighbour is outside) the share is the pixel's alpha over the
+// panel's own, the most opaque pixel within two; anywhere else it is the
+// threshold as before, so text and icons more opaque than their panel leave
+// no gaps in the glass.
+float shapeCoverage(vec2 uv, float a) {
+    float hard = smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, a);
+    vec2  o    = invFullSize;
+    float lo   = a;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            lo = min(lo, maskAlphaAt(uv + vec2(float(x), float(y)) * o));
+    if (lo >= maskAlphaThreshold)
+        return hard;
+    float peak = a;
+    for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++)
+            peak = max(peak, maskAlphaAt(uv + vec2(float(x), float(y)) * o));
+    return peak < maskAlphaThreshold ? hard : clamp(a / peak, 0.0, 1.0);
+}
+
 float maskCoverage(vec2 uv) {
-    float a = texture(maskTex, clamp(uv * maskUVScale + maskUVOffset, 0.001, 0.999)).a;
-    return smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, a);
+    return shapeCoverage(uv, maskAlphaAt(uv));
 }
 
 float fieldCoverage(vec2 uv) {
@@ -453,8 +480,11 @@ void main() {
                 // undefined when threshold + feather rounds to threshold in float.
                 float t = clamp((surfacePixel.a - maskAlphaThreshold) / maskFeather, 0.0, 1.0);
                 coverage = surfacePixel.a < maskAlphaThreshold ? 0.0 : t * t * (3.0 - 2.0 * t);
-            } else
+            } else if (useField == 1 && fieldDepthPx(uv) > 4.0 * max(monitorScale, 0.5))
+                // well inside the shape (the field says so): no outline here
                 coverage = smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, surfacePixel.a);
+            else
+                coverage = shapeCoverage(uv, surfacePixel.a);
             // Not glass here: hand the shell's own pixel through, over a soft
             // shadow that the pane casts (it is what sets a pane apart from a
             // bright backdrop). The coverage field reaches a little past the shape.
@@ -657,11 +687,16 @@ void main() {
     {
         float line;
         if (fieldShape) {
-            // the pane's outermost pixel row: inside, with a neighbour outside
-            vec2  o     = invFullSize;
-            float inner = min(min(maskCoverage(uv + vec2(o.x, 0.0)), maskCoverage(uv - vec2(o.x, 0.0))),
-                              min(maskCoverage(uv + vec2(0.0, o.y)), maskCoverage(uv - vec2(0.0, o.y))));
-            line = clamp(coverage - inner, 0.0, 1.0);
+            // the pane's outermost pixel row: inside, with a neighbour outside.
+            // With the outline's own coverage it is anti-aliased: a curve shares
+            // its line between the two pixels it passes through.
+            line = 0.0;
+            if (depthPx < 3.0 * px) {
+                vec2  o     = invFullSize;
+                float inner = min(min(maskCoverage(uv + vec2(o.x, 0.0)), maskCoverage(uv - vec2(o.x, 0.0))),
+                                  min(maskCoverage(uv + vec2(0.0, o.y)), maskCoverage(uv - vec2(0.0, o.y))));
+                line = clamp(coverage - inner, 0.0, 1.0);
+            }
         } else {
             line = 1.0 - smoothstep(0.0, 1.25, depthPx);
         }
