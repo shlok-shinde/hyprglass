@@ -1,5 +1,6 @@
 #include "Diagnostics.hpp"
 #include "Genie.hpp"
+#include "WindowButtons.hpp"
 #include "Touch.hpp"
 #include "Globals.hpp"
 #include "GlassDecoration.hpp"
@@ -591,14 +592,18 @@ void registerHyprCtlCommand(HANDLE handle) {
             if (auto genie = Genie::handleHyprctl(rest, format == IPC::Socket1::eOutputFormat::FORMAT_JSON))
                 return *genie;
 
+            if (auto buttons = WindowButtons::handleHyprctl(rest, format == IPC::Socket1::eOutputFormat::FORMAT_JSON))
+                return *buttons;
+
             if (auto touch = TouchLight::handleHyprctl(rest, format == IPC::Socket1::eOutputFormat::FORMAT_JSON))
                 return *touch;
 
-            return "hyprglass: usage: hyprctl hyprglass <status|stats [reset]|items|minimize|restore|minimized|touch>"
+            return "hyprglass: usage: hyprctl hyprglass <status|stats [reset]|items|minimize|restore|minimized|buttons|touch>"
                    "  (add -j for JSON, e.g. hyprctl -j hyprglass status)\n"
                    "  minimize [address:0x..] [x y w h] [ms]   pour a window into a target rect (global logical px)\n"
                    "  restore  [address:0x..] [x y w h] [ms]   bring it back (default: the last one minimized)\n"
                    "  minimized                                list minimized windows (add -j for JSON)\n"
+                   "  buttons                                  an app's own minimize / maximize requests: seen, done, ignored\n"
                    "  touch X Y [hold_ms] | touch-hold X Y | touch-release | touch-probe X Y   light the glass as if pressed there\n"
                    "  touch-path X1 Y1 X2 Y2 ms                a press held and dragged along a line, then let go\n";
         },

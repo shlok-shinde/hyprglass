@@ -589,6 +589,14 @@ bool isAnimating(const PHLWINDOW& window) {
     return std::ranges::any_of(s_animations, [&](const SAnimation& a) { return a.window.lock() == window; });
 }
 
+bool minimizedOrMinimizing(const PHLWINDOW& window) {
+    return isAnimating(window) || isMinimized(window);
+}
+
+std::string minimizeToBottom(const PHLWINDOW& window) {
+    return minimize(window, std::nullopt, 0.0f);
+}
+
 std::optional<std::string> handleHyprctl(std::string_view request, bool json) {
     const auto takeWord = [&](std::string_view word) {
         if (!request.starts_with(word))

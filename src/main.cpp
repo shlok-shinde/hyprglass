@@ -1,6 +1,7 @@
 #include "BackgroundDamageObserver.hpp"
 #include "Diagnostics.hpp"
 #include "Genie.hpp"
+#include "WindowButtons.hpp"
 #include "Touch.hpp"
 #include "GlassDecoration.hpp"
 #include "GlassLayerCompositeElement.hpp"
@@ -947,6 +948,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     initConfigPointers(PHANDLE, g_pGlobalState->config);
     Diagnostics::registerHyprCtlCommand(PHANDLE);
     Genie::init(PHANDLE);
+    WindowButtons::init();
     TouchLight::init();
     s_settingsWatch = makeShared<CEventLoopTimer>(std::chrono::milliseconds(200), [](SP<CEventLoopTimer>, void*) { watchSettings(); }, nullptr);
     g_pEventLoopManager->addTimer(s_settingsWatch);
@@ -1035,6 +1037,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
 
     g_pGlobalState->listeners.clear();
     BackgroundDamageObserver::setEnabled(false);
+    WindowButtons::shutdown();
     Genie::shutdown();
     TouchLight::shutdown();
     if (s_settingsWatch) {

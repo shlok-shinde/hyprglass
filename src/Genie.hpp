@@ -28,6 +28,12 @@ void shutdown();
 // a transformed window renders into has no desktop behind it to sample.
 [[nodiscard]] bool isAnimating(const PHLWINDOW& window);
 
+// Minimized, or on its way in or out
+[[nodiscard]] bool minimizedOrMinimizing(const PHLWINDOW& window);
+
+// Pours `window` to the bottom of its monitor, for when nobody named its icon
+std::string minimizeToBottom(const PHLWINDOW& window);
+
 // `hyprctl hyprglass minimize|restore|minimized|launch ...`. nullopt when
 // `request` is not a genie command. `launch <class[,class...]> x y w h` makes
 // the next window of that app open out of the rect (its dock icon).
