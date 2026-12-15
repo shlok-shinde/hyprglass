@@ -309,10 +309,11 @@ float maskAlphaAt(vec2 uv) {
 // panel's own, the most opaque pixel within two; anywhere else it is the
 // threshold as before, so text and icons more opaque than their panel leave
 // no gaps in the glass.
-float shapeCoverage(vec2 uv, float a) {
+// `lo`: the least alpha around it; under the threshold when the pixel is on the outline.
+float shapeCoverage(vec2 uv, float a, out float lo) {
     float hard = smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, a);
     vec2  o    = invFullSize;
-    float lo   = a;
+    lo         = a;
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
             lo = min(lo, maskAlphaAt(uv + vec2(float(x), float(y)) * o));
@@ -326,7 +327,8 @@ float shapeCoverage(vec2 uv, float a) {
 }
 
 float maskCoverage(vec2 uv) {
-    return shapeCoverage(uv, maskAlphaAt(uv));
+    float lo;
+    return shapeCoverage(uv, maskAlphaAt(uv), lo);
 }
 
 float fieldCoverage(vec2 uv) {
@@ -456,6 +458,7 @@ void main() {
     // Layers only: sample the temp FBO to get the rendered surface pixel.
     vec4 surfacePixel = vec4(0.0);
     float coverage = 1.0;
+    float maskLo = 0.0;   // the least alpha round this pixel (shapeCoverage)
     bool hasMask = (useMask == 1);
     if (hasMask) {
         vec2 maskUV = uv * maskUVScale + maskUVOffset;
@@ -480,11 +483,8 @@ void main() {
                 // undefined when threshold + feather rounds to threshold in float.
                 float t = clamp((surfacePixel.a - maskAlphaThreshold) / maskFeather, 0.0, 1.0);
                 coverage = surfacePixel.a < maskAlphaThreshold ? 0.0 : t * t * (3.0 - 2.0 * t);
-            } else if (useField == 1 && fieldDepthPx(uv) > 4.0 * max(monitorScale, 0.5))
-                // well inside the shape (the field says so): no outline here
-                coverage = smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, surfacePixel.a);
-            else
-                coverage = shapeCoverage(uv, surfacePixel.a);
+            } else
+                coverage = shapeCoverage(uv, surfacePixel.a, maskLo);
             // Not glass here: hand the shell's own pixel through, over a soft
             // shadow that the pane casts (it is what sets a pane apart from a
             // bright backdrop). The coverage field reaches a little past the shape.
@@ -690,8 +690,22 @@ void main() {
             // the pane's outermost pixel row: inside, with a neighbour outside.
             // With the outline's own coverage it is anti-aliased: a curve shares
             // its line between the two pixels it passes through.
+            // Only near the outline: a pixel outside, one or two away. Asked of
+            // the layer's own pixels, not the field, which another panel close
+            // by blurs into: it called the top and bottom edges of stacked
+            // panels inside, and they lost the rim and the press light on it.
             line = 0.0;
-            if (depthPx < 3.0 * px) {
+            bool nearOutline = maskLo < maskAlphaThreshold;
+            if (!nearOutline) {
+                // what the four neighbours' own 3x3s reach past this pixel's
+                float lo2 = 1.0;
+                for (int k = -1; k <= 1; k++) {
+                    lo2 = min(lo2, min(maskAlphaAt(uv + vec2(2.0, float(k)) * invFullSize), maskAlphaAt(uv + vec2(-2.0, float(k)) * invFullSize)));
+                    lo2 = min(lo2, min(maskAlphaAt(uv + vec2(float(k), 2.0) * invFullSize), maskAlphaAt(uv + vec2(float(k), -2.0) * invFullSize)));
+                }
+                nearOutline = lo2 < maskAlphaThreshold;
+            }
+            if (nearOutline) {
                 vec2  o     = invFullSize;
                 float inner = min(min(maskCoverage(uv + vec2(o.x, 0.0)), maskCoverage(uv - vec2(o.x, 0.0))),
                                   min(maskCoverage(uv + vec2(0.0, o.y)), maskCoverage(uv - vec2(0.0, o.y))));
