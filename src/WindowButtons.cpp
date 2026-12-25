@@ -318,8 +318,10 @@ namespace {
             *static_cast<uint32_t*>(wl_array_add(&capabilities, sizeof(uint32_t))) = capability;
         wl_resource_post_event(find.found, 3 /* xdg_toplevel.wm_capabilities */, &capabilities);
         wl_array_release(&capabilities);
+        // The whole configure, with the size and states it has: after one of the surface alone an
+        // app takes itself for floating, and draws the shadow around its content into the tile
         if (!xdg->m_initialCommit)
-            xdg->scheduleConfigure();
+            window->backend().configure(CBox{{}, window->backend().reportedSize()}, window->m_monitor.lock(), true);
     }
 
     void watch(const PHLWINDOW& window) {
