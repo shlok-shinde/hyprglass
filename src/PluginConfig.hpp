@@ -38,9 +38,9 @@ inline const std::string LAYER_NAMESPACE_WILDCARD = "*";
 
 // Layer glass masking strategy: how hyprglass decides which pixels of a layer
 // surface get the glass effect.
-enum class ELayerMaskMode { AUTO, ALPHA, REGION, CONTOUR };
+enum class ELayerMaskMode { AUTO, ALPHA, REGION, CONTOUR, ALPHA_REGION };
 
-// Parses "auto"/"alpha"/"region"/"contour"; nullopt for anything else.
+// Parses "auto"/"alpha"/"region"/"contour"/"alpha_region"; nullopt for anything else.
 [[nodiscard]] std::optional<ELayerMaskMode> parseLayerMaskMode(std::string_view value);
 
 // Fixed glass shape of a layer namespace: the layer box inset per side and

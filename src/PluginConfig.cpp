@@ -38,6 +38,7 @@ std::optional<ELayerMaskMode> parseLayerMaskMode(std::string_view value) {
     if (value == "alpha")  return ELayerMaskMode::ALPHA;
     if (value == "region") return ELayerMaskMode::REGION;
     if (value == "contour") return ELayerMaskMode::CONTOUR;
+    if (value == "alpha_region") return ELayerMaskMode::ALPHA_REGION;
     return std::nullopt;
 }
 
@@ -923,9 +924,9 @@ static int handleLuaLayer(lua_State* L) {
         if (lua_type(L, -1) == LUA_TSTRING) {
             entry.maskMode = parseLayerMaskMode(lua_tostring(L, -1));
             if (!entry.maskMode)
-                typeError("mask_mode", "\"auto\", \"alpha\", \"region\" or \"contour\"");
+                typeError("mask_mode", "\"auto\", \"alpha\", \"region\", \"alpha_region\" or \"contour\"");
         } else if (!lua_isnil(L, -1)) {
-            typeError("mask_mode", "\"auto\", \"alpha\", \"region\" or \"contour\"");
+            typeError("mask_mode", "\"auto\", \"alpha\", \"region\", \"alpha_region\" or \"contour\"");
         }
         lua_pop(L, 1);
 
@@ -1006,7 +1007,7 @@ void validateConfig() {
     const auto maskMode = readStringConfig(config.layersMaskMode);
     if (!parseLayerMaskMode(maskMode)) {
         HyprlandAPI::addNotificationV2(PHANDLE, {
-            {"text", std::string("[hyprglass] Invalid layers.mask_mode '") + std::string(maskMode) + "', expected 'auto', 'alpha', 'region' or 'contour'. Falling back to 'auto'."},
+            {"text", std::string("[hyprglass] Invalid layers.mask_mode '") + std::string(maskMode) + "', expected 'auto', 'alpha', 'region', 'alpha_region' or 'contour'. Falling back to 'auto'."},
             {"time", (uint64_t)5000},
             {"color", CHyprColor{1.0, 0.8, 0.2, 1.0}},
         });

@@ -74,6 +74,8 @@ bool CShaderManager::compileGlassProgram(SGlassProgram& glass, GlassFeatureMask 
     glassUniforms.regionRects         = glGetUniformLocation(program, "regionRects[0]");
     if (glassUniforms.regionRects == -1)
         glassUniforms.regionRects = glGetUniformLocation(program, "regionRects");
+    glassUniforms.useMaskClip         = glGetUniformLocation(program, "useMaskClip");
+    glassUniforms.maskClip            = glGetUniformLocation(program, "maskClip");
     glassUniforms.sampleUVOffset      = glGetUniformLocation(program, "sampleUVOffset");
     glassUniforms.sampleUVScale       = glGetUniformLocation(program, "sampleUVScale");
     glassUniforms.glassBoxOffsetPx    = glGetUniformLocation(program, "glassBoxOffsetPx");

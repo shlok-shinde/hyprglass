@@ -463,9 +463,10 @@ bool buildMaskField(SP<Render::IFramebuffer>& fieldFramebuffer, SMaskInfo& mask,
     glUniform1i(uniforms.encode, 0);
     glUniform2f(uniforms.uvScale, static_cast<float>(fullWidth / maskTextureSize.x), static_cast<float>(fullHeight / maskTextureSize.y));
     glUniform2f(uniforms.uvOffset, static_cast<float>((box.x - padPx) / maskTextureSize.x), static_cast<float>((box.y - padPx) / maskTextureSize.y));
+    const CBox covered = mask.clipBox.value_or(box);
     glUniform4f(uniforms.uvClamp,
-        static_cast<float>(box.x / maskTextureSize.x), static_cast<float>(box.y / maskTextureSize.y),
-        static_cast<float>((box.x + box.w) / maskTextureSize.x), static_cast<float>((box.y + box.h) / maskTextureSize.y));
+        static_cast<float>(covered.x / maskTextureSize.x), static_cast<float>(covered.y / maskTextureSize.y),
+        static_cast<float>((covered.x + covered.w) / maskTextureSize.x), static_cast<float>((covered.y + covered.h) / maskTextureSize.y));
     glUniform2f(uniforms.direction, stepPx / static_cast<float>(maskTextureSize.x), 0.0f);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
@@ -811,6 +812,14 @@ void applyGlassEffect(Render::CRenderContext& ctx,
         if (mask->regionRectCount > 0)
             glUniform4fv(uniforms.regionRects, mask->regionRectCount,
                          reinterpret_cast<const float*>(mask->regionRects.data()));
+        const bool clipped = mask->clipBox && box.w > 0.0 && box.h > 0.0;
+        glUniform1i(uniforms.useMaskClip, clipped ? 1 : 0);
+        if (clipped) {
+            const CBox& clip = *mask->clipBox;
+            glUniform4f(uniforms.maskClip,
+                static_cast<float>((clip.x - box.x) / box.w), static_cast<float>((clip.y - box.y) / box.h),
+                static_cast<float>((clip.x + clip.w - box.x) / box.w), static_cast<float>((clip.y + clip.h - box.y) / box.h));
+        }
         glUniform2f(uniforms.sampleUVOffset,
             static_cast<float>(mask->sampleUVOffset.x), static_cast<float>(mask->sampleUVOffset.y));
         glUniform2f(uniforms.sampleUVScale,
@@ -829,6 +838,7 @@ void applyGlassEffect(Render::CRenderContext& ctx,
         glUniform1f(uniforms.maskCoverage, 0.0f);
         glUniform1i(uniforms.maskMode, 0);
         glUniform1i(uniforms.regionRectCount, 0);
+        glUniform1i(uniforms.useMaskClip, 0);
         // Windows, and layers outside PROTOCOL_REGION, always sample the same
         // box they draw — identity, since this shader program's uniforms
         // persist across draws that don't set them (a prior region-mode

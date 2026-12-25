@@ -1,5 +1,6 @@
 #include "Touch.hpp"
 #include "GlassDecoration.hpp"
+#include "GlassLayerSurface.hpp"
 #include "Globals.hpp"
 #include "PluginConfig.hpp"
 
@@ -198,6 +199,19 @@ namespace {
         return static_cast<float>(std::max(1.0, std::min(size.x, size.y)));
     }
 
+    // The short side of a layer's pane. With mask_mode = alpha_region the layer reaches
+    // past its pane (a dock's grown icons): the region is what says how big that is.
+    float layerPx(const PHLLS& layer) {
+        for (const auto& [raw, state] : g_pGlobalState->layerSurfaces) {
+            if (!state || state->getLayerSurface() != layer)
+                continue;
+            if (const auto pane = state->paneBoxGlobal())
+                return shortSide(pane->size());
+            break;
+        }
+        return shortSide(layer->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT));
+    }
+
     // What is under this point, and is it glass? Same stacking order input uses:
     // overlay and top layers, then windows, then bottom and background layers.
     SHit glassAt(const Vector2D& pos) {
@@ -213,7 +227,7 @@ namespace {
                 return false;
             hit = {.glass     = layerHasGlass(found),
                    .layer     = found,
-                   .elementPx = shortSide(found->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT))};
+                   .elementPx = layerPx(found)};
             return true;
         };
 

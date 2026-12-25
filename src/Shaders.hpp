@@ -85,6 +85,8 @@ uniform float maskFeather;     // alpha mask: glass fades in over this alpha ran
 uniform int maskMode;          // 0 = alpha threshold, 1 = protocol region
 uniform int regionRectCount;   // 0..64
 uniform vec4 regionRects[64];  // box-local pixels: xy = offset from box top-left, zw = size
+uniform int useMaskClip;       // alpha mask: glass only inside maskClip (mask_mode = alpha_region)
+uniform vec4 maskClip;         // box UV: left, top, right, bottom
 
 // The glass shape: the outline, bezel, lens, refraction centre and lighting
 // all follow this sub-rect of the drawn box. Smaller than the drawn box only
@@ -297,7 +299,14 @@ float getBevelSDF(vec2 uv) {
 // SHAPE FROM COVERAGE (alpha-mask layers)
 // ============================================================================
 
+// mask_mode = alpha_region: the layer also draws outside its pane (a dock's icons,
+// grown past the bar). Nothing out there is part of the shape.
+bool maskClipped(vec2 uv) {
+    return useMaskClip == 1 && (uv.x < maskClip.x || uv.y < maskClip.y || uv.x > maskClip.z || uv.y > maskClip.w);
+}
+
 float maskAlphaAt(vec2 uv) {
+    if (maskClipped(uv)) return 0.0;
     return texture(maskTex, clamp(uv * maskUVScale + maskUVOffset, 0.001, 0.999)).a;
 }
 
@@ -314,10 +323,15 @@ float shapeCoverage(vec2 uv, float a, out float lo) {
     float hard = smoothstep(maskAlphaThreshold * 0.6, maskAlphaThreshold * 1.4 + 0.004, a);
     vec2  o    = invFullSize;
     lo         = a;
+    float cut  = a;   // the least alpha the shell itself drew: along the clip's straight edge nothing is anti-aliased
     for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++)
-            lo = min(lo, maskAlphaAt(uv + vec2(float(x), float(y)) * o));
-    if (lo >= maskAlphaThreshold)
+        for (int x = -1; x <= 1; x++) {
+            vec2  at = uv + vec2(float(x), float(y)) * o;
+            float n  = maskAlphaAt(at);
+            lo       = min(lo, n);
+            if (!maskClipped(at)) cut = min(cut, n);
+        }
+    if (cut >= maskAlphaThreshold)
         return hard;
     float peak = a;
     for (int y = -2; y <= 2; y++)
@@ -484,7 +498,7 @@ void main() {
                 float t = clamp((surfacePixel.a - maskAlphaThreshold) / maskFeather, 0.0, 1.0);
                 coverage = surfacePixel.a < maskAlphaThreshold ? 0.0 : t * t * (3.0 - 2.0 * t);
             } else
-                coverage = shapeCoverage(uv, surfacePixel.a, maskLo);
+                coverage = shapeCoverage(uv, maskClipped(uv) ? 0.0 : surfacePixel.a, maskLo);
             // Not glass here: hand the shell's own pixel through, over a soft
             // shadow that the pane casts (it is what sets a pane apart from a
             // bright backdrop). The coverage field reaches a little past the shape.

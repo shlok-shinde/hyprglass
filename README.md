@@ -360,7 +360,7 @@ Where the glass goes on a layer:
 - Apps that request blur through the `ext-background-effect-v1` Wayland protocol get glass exactly where they ask for it
 - Other layers get glass wherever their content is visible (alpha above `mask_threshold`), so partially transparent content (down to ~0.004 opacity) **triggers** the glass effect
 
-`mask_mode` forces one behaviour: `auto` (default), `region` (only where the app requests blur; other layers get no glass), `alpha` (visible content only) or `contour` (visible content, with the edge following the shapes the app draws, see below).
+`mask_mode` forces one behaviour: `auto` (default), `region` (only where the app requests blur; other layers get no glass), `alpha` (visible content only), `alpha_region` (visible content, but only inside the region the app requests: for a dock whose icons grow past its bar) or `contour` (visible content, with the edge following the shapes the app draws, see below).
 
 **Caveat:** Layer shadows count as visible content. Use `mask_threshold` to set an alpha cutoff higher than your shadow opacity. Set it once for every layer with `layers.mask_threshold`; a per-layer value wins.
 
@@ -414,7 +414,7 @@ hg.layer("debug-panel", { exclude = true })
 | `preset` | string | Preset override for this layer |
 | `mask_threshold` | float | Per-layer override of `layers.mask_threshold` |
 | `live_resample` | bool | Per-layer override of `layers.live_resample` |
-| `mask_mode` | string | `"auto"`, `"region"`, `"alpha"` or `"contour"`. Per-layer override of `layers.mask_mode` |
+| `mask_mode` | string | `"auto"`, `"region"`, `"alpha"`, `"alpha_region"` or `"contour"`. Per-layer override of `layers.mask_mode` |
 | `mask_feather` | float | Per-layer override of `layers.mask_feather` |
 | `shape` | table | Fixed glass shape: `{ inset = px or { top, right, bottom, left }, radius = px }`, both optional (`0`); `radius = -1` = pill |
 | `exclude` | bool | Blacklist this namespace instead of whitelisting it |
@@ -439,7 +439,7 @@ Options of the `layers` table in `hg.config`.
 | `live_resample` | bool | `true` | Re-render layer glass when content behind it changes (e.g. a playing video). GPU cost scales with background activity; static scenes stay free. Overridable per layer |
 | `live_resample_fps` | int | `30` | Max re-renders per second per layer for live resample. `0` = uncapped |
 | `force_live_resample` | bool | `false` | Experimental: re-render layer glass every frame regardless of changes, ignoring `live_resample_fps`. Heavy GPU/battery cost |
-| `mask_mode` | string | `auto` | Where the glass goes: `auto` = where the app requests blur, else where content is visible; `region` = only where the app requests blur; `alpha` = only where content is visible; `contour` = where content is visible, with the edge following each shape the app draws |
+| `mask_mode` | string | `auto` | Where the glass goes: `auto` = where the app requests blur, else where content is visible; `region` = only where the app requests blur; `alpha` = only where content is visible; `alpha_region` = where content is visible inside the region the app requests; `contour` = where content is visible, with the edge following each shape the app draws |
 | `mask_feather` | float | `0` | Soft edges: glass fades in over this much alpha above `mask_threshold` (e.g. `0.45` for a rounded dock). `0` = hard edge. Ignored where the app requests a blur region |
 | `manage_blur` | bool | `true` | Replace Hyprland's own blur with glass on glassed layers (the `ignore_alpha` layer rule then has no effect, use `mask_threshold`). Set to `false` to keep Hyprland's blur |
 

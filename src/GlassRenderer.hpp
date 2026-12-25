@@ -107,6 +107,11 @@ struct SMaskInfo {
     std::array<SRegionRect, MAX_REGION_RECTS>  regionRects{};
     int                                        regionRectCount = 0;
 
+    // Alpha mask only (mask_mode = alpha_region): glass stays inside this box, in the
+    // same framebuffer pixels as the drawn one. What the layer draws outside it (a dock's
+    // icons, grown past its bar) is content over the pane's edge, not part of its shape.
+    std::optional<CBox> clipBox;
+
     // Maps the glass quad's own UV (spanning the full drawn box) into the
     // sample texture's own normalized space, applied before uvPadding
     // (toSampleBoxUV() in Shaders.hpp). Identity (no-op) unless

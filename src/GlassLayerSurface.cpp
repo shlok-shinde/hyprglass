@@ -141,6 +141,7 @@ CGlassLayerSurface::EMaskSource CGlassLayerSurface::resolveMaskSource() const {
 
     switch (resolveMaskMode()) {
         case ELayerMaskMode::ALPHA:
+        case ELayerMaskMode::ALPHA_REGION: // cut like alpha, inside the region: see compositeAndRestore()
             return EMaskSource::ALPHA_THRESHOLD;
         case ELayerMaskMode::REGION:
             return (hasEffect && !regionEmpty) ? EMaskSource::PROTOCOL_REGION : EMaskSource::NONE;
@@ -216,6 +217,10 @@ std::optional<CBox> CGlassLayerSurface::regionBoundingBoxGlobal() const {
         return std::nullopt;
 
     return region.getExtents();
+}
+
+std::optional<CBox> CGlassLayerSurface::paneBoxGlobal() const {
+    return resolveMaskMode() == ELayerMaskMode::ALPHA_REGION ? regionBoundingBoxGlobal() : std::nullopt;
 }
 
 void CGlassLayerSurface::damageIfMoved() {
@@ -725,6 +730,10 @@ void CGlassLayerSurface::compositeAndRestore(Render::CRenderContext& ctx, PHLMON
             // Capped so full-alpha content still gets full-strength glass.
             coverage          = std::clamp(coverage, 0.0f, std::max(0.0f, 1.0f - maskThreshold));
             maskInfo.coverage = coverage * std::clamp(alpha, 0.0f, 1.0f);
+
+            // No region set: nothing to stay inside of, the same as plain alpha.
+            if (resolveMaskMode() == ELayerMaskMode::ALPHA_REGION)
+                maskInfo.clipBox = regionBoundingBoxAbsolute(monitor, box);
 
             // Shape the glass to what the layer actually draws. The field's sigma
             // follows the bezel so the whole curved zone falls inside its usable

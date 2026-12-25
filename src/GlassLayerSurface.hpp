@@ -85,6 +85,10 @@ class CGlassLayerSurface {
     // any scale != 1 or monitor position != (0,0).
     [[nodiscard]] std::optional<CBox> regionBoundingBoxGlobal() const;
 
+    // mask_mode = alpha_region: the box the glass stays inside, global-logical.
+    // Nullopt in every other mode, and while the app names no region.
+    [[nodiscard]] std::optional<CBox> paneBoxGlobal() const;
+
   private:
     PHLLSREF     m_layerSurface;
     SP<Render::IFramebuffer> m_sampleFramebuffer;

@@ -53,6 +53,8 @@ struct SGlassUniforms {
     GLint maskMode = -1;
     GLint regionRectCount = -1;
     GLint regionRects = -1;
+    GLint useMaskClip = -1;
+    GLint maskClip = -1;
     GLint sampleUVOffset = -1;
     GLint sampleUVScale = -1;
 
