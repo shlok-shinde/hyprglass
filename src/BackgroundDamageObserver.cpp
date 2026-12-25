@@ -193,6 +193,56 @@ namespace {
         }
     }
 
+    // Same sums as SSurfaceState::accumulateBufferDamage(), which would take it
+    CRegion damageInBuffer(SSurfaceState& state) {
+        CRegion damage = state.damage;
+        if (damage.empty())
+            return state.bufferDamage;
+
+        if (state.viewport.hasDestination)
+            damage.scale(state.sourceSize() / state.viewport.destination);
+        if (state.viewport.hasSource)
+            damage.translate(state.viewport.source.pos());
+
+        const Vector2D size = state.transform % 2 == 1 ? Vector2D{state.bufferSize.y, state.bufferSize.x} : state.bufferSize;
+        return damage.scale(state.scale).transform(Math::wlTransformToHyprutils(Math::invertTransform(state.transform)), size.x, size.y).add(state.bufferDamage);
+    }
+
+    void noteQueuedDamage(const SP<CWLSurfaceResource>& resource, SSurfaceState& state) {
+        const auto it = g_pGlobalState->watchedSurfaces.find(resource);
+        if (it == g_pGlobalState->watchedSurfaces.end() || !state.updated.bits.damage)
+            return;
+
+        // Another size, crop, scale or place moves pixels the client doesn't have to report. By
+        // value: every attach sets the offset's bit
+        const auto& now     = resource->m_current;
+        const bool  sameFit = state.size == now.size && state.bufferSize == now.bufferSize && state.scale == now.scale && state.transform == now.transform &&
+            state.offset == Vector2D{} && state.viewport.hasSource == now.viewport.hasSource && (!state.viewport.hasSource || state.viewport.source == now.viewport.source);
+        auto&       note    = it->second;
+        note.queuedAll |= !sameFit;
+        note.queuedDamage.add(damageInBuffer(state));
+        note.queuedDamage = CRegion(note.queuedDamage.getExtents()); // all that is asked of it, and never a long list
+    }
+
+    // The damage of a commit whose own was already taken; empty when it isn't known
+    CRegion takeQueuedDamage(const SP<CWLSurfaceResource>& resource, const SP<CWLSurface>& surface, const CBox& box) {
+        const auto it = g_pGlobalState->watchedSurfaces.find(resource);
+        if (it == g_pGlobalState->watchedSurfaces.end())
+            return {};
+
+        const CRegion noted = it->second.queuedAll ? CRegion{} : it->second.queuedDamage;
+        it->second.queuedDamage.clear();
+        it->second.queuedAll = false;
+
+        auto& current = resource->m_current;
+        if (noted.empty() || !current.consumeBufferDamage() || !current.bufferDamage.empty())
+            return {};
+
+        // computeDamage() converts what the state holds, and takes it: as it was, afterwards
+        current.bufferDamage = noted;
+        return surface->computeDamage(box);
+    }
+
     void onSurfaceCommit(const SP<CWLSurfaceResource>& resource) {
         if (!g_pGlobalState || !resource)
             return;
@@ -248,14 +298,18 @@ namespace {
         if (!box.has_value())
             return;
 
-        CRegion damage = wlSurface->computeDamage(box);
+        CRegion       damage = wlSurface->computeDamage(box);
+        const CRegion queued = takeQueuedDamage(resource, wlSurface, *box);
+        if (damage.empty())
+            damage = queued;
 
         // X11 clients draw at their own scale; only a window root carries it
         if (viewWindow && viewWindow->backend().isX11() && viewWindow->backend().surfaceScale() != 1.f)
             damage.scale(1.0 / viewWindow->backend().surfaceScale());
 
         // Hyprland's damageSurface ran first and consumed a dmabuf commit's damage
-        // (accumulateBufferDamage clears it): the bit is set, so the whole surface may have changed
+        // (accumulateBufferDamage clears it), and none was noted while it was queued: the bit is
+        // set, so the whole surface may have changed
         if (damage.empty())
             damage = CRegion(CBox{0.0, 0.0, box->w, box->h});
 
@@ -358,6 +412,17 @@ namespace {
                     invalidateContourOnOwnCommit(surface);
                     onSurfaceCommit(surface);
                 }
+            } catch (const std::exception& e) {
+                reportListenerException(e.what());
+            } catch (...) {
+                reportListenerException("unknown exception");
+            }
+        });
+        entry.queued = resource->m_events.stateCommit.listen([key](const WP<SSurfaceState>& state) {
+            try {
+                const auto surface = key.lock();
+                if (surface && state && g_pGlobalState)
+                    noteQueuedDamage(surface, *state);
             } catch (const std::exception& e) {
                 reportListenerException(e.what());
             } catch (...) {

@@ -142,6 +142,11 @@ struct SGlobalState {
     // must drop them before render teardown.
     struct SWatchedSurface {
         Hyprutils::Signal::CHyprSignalListener commit;
+        // What a commit changes, in buffer pixels, noted while it is queued: Hyprland takes a
+        // GPU buffer's damage before `commit` is emitted. Empty: not known, so all of it.
+        Hyprutils::Signal::CHyprSignalListener queued;
+        CRegion                                queuedDamage;
+        bool                                   queuedAll = false;
         Hyprutils::Signal::CHyprSignalListener destroy;
     };
     std::vector<Hyprutils::Signal::CHyprSignalListener>         observerListeners;
