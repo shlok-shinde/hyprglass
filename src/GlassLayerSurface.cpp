@@ -210,8 +210,9 @@ CGlassLayerSurface::EMaskSource CGlassLayerSurface::resolveMaskSource() const {
 
     switch (resolveMaskMode()) {
         case ELayerMaskMode::ALPHA:
-        case ELayerMaskMode::ALPHA_REGION: // cut like alpha, inside the region: see compositeAndRestore()
             return EMaskSource::ALPHA_THRESHOLD;
+        case ELayerMaskMode::ALPHA_REGION: // cut like alpha, inside the region: see compositeAndRestore()
+            return paneHidden() ? EMaskSource::NONE : EMaskSource::ALPHA_THRESHOLD;
         case ELayerMaskMode::REGION:
             return (hasEffect && !regionEmpty) ? EMaskSource::PROTOCOL_REGION : EMaskSource::NONE;
         case ELayerMaskMode::CONTOUR:
@@ -284,6 +285,19 @@ std::optional<CBox> CGlassLayerSurface::regionBoundingBoxGlobal() const {
 
 std::optional<CBox> CGlassLayerSurface::paneBoxGlobal() const {
     return resolveMaskMode() == ELayerMaskMode::ALPHA_REGION ? regionBoundingBoxGlobal() : std::nullopt;
+}
+
+bool CGlassLayerSurface::paneHidden() const {
+    if (resolveMaskMode() != ELayerMaskMode::ALPHA_REGION)
+        return false;
+
+    const auto wlSurface = contentRoot();
+    const auto glassBox  = globalBox();
+    if (!wlSurface || !glassBox || !wlSurface->m_hasBackgroundEffect || wlSurface->m_blurRegion.empty())
+        return false;
+
+    CRegion region = wlSurface->m_blurRegion.copy();
+    return region.intersect(0, 0, glassBox->w, glassBox->h).empty();
 }
 
 void CGlassLayerSurface::damageIfMoved() {

@@ -593,6 +593,13 @@ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext
         if (maskSource != CGlassLayerSurface::EMaskSource::CONTOUR)
             state->releaseContour();
         if (maskSource == CGlassLayerSurface::EMaskSource::NONE) {
+            std::optional<SLayerBlurSuppression> hiddenBlur;
+            if (state->paneHidden()) {
+                state->noteHidden();
+                // still our layer: Hyprland's own blur stays off, as while the pane is there
+                if (config.layersManageBlur && **config.layersManageBlur)
+                    hiddenBlur.emplace(layerSurface->wlSurface());
+            }
             ((renderLayerFn)g_pGlobalState->renderLayerHook->m_original)(thisptr, ctx, layerSurface, monitor, now, popups, lockscreen, workspaceScene);
             return;
         }

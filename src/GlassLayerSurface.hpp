@@ -117,6 +117,14 @@ class CGlassLayerSurface {
     // Nullopt in every other mode, and while the app names no region.
     [[nodiscard]] std::optional<CBox> paneBoxGlobal() const;
 
+    // mask_mode = alpha_region: the app names a region, and all of it is outside of the layer (a
+    // dock slid off the screen). No glass until it is back.
+    [[nodiscard]] bool paneHidden() const;
+
+    // The scene behind a hidden pane isn't followed: sample it again when it is back. Unlike
+    // markBackgroundDirty(), draws nothing for it now.
+    void noteHidden() { m_backgroundDirty = true; }
+
   private:
     PHLLSREF     m_layerSurface;
     WP<Desktop::View::CPopup> m_popup;

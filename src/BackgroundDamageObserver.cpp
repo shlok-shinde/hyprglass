@@ -330,6 +330,11 @@ namespace {
             if (place && state->target() == CGlassLayerSurface::ETarget::SURFACE && place->aboveLayer(layer->m_layer))
                 continue;
 
+            if (state->paneHidden()) {
+                state->noteHidden();
+                continue;
+            }
+
             // PROTOCOL_REGION: a commit overlapping only the non-region part of the
             // layer can't affect the glass sample, so test against the region's own
             // bounding box instead of the whole layer. ALPHA_THRESHOLD/NONE unchanged.
