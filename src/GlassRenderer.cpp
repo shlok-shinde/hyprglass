@@ -24,6 +24,87 @@ static GLuint fbId(const SP<Render::IFramebuffer>& framebuffer) {
     return dynamic_cast<Render::GL::CGLFramebuffer*>(framebuffer.get())->getFBID();
 }
 
+static SurfaceContrast::SRgb rgbOf(int64_t packed) {
+    return {static_cast<float>((packed >> 24) & 0xFF) / 255.0f, static_cast<float>((packed >> 16) & 0xFF) / 255.0f,
+            static_cast<float>((packed >> 8) & 0xFF) / 255.0f};
+}
+
+// Clear / Tinted: the theme's own surface colour, which tinted panes lean toward.
+static SurfaceContrast::SRgb tintedColorFor(bool isDark) {
+    return isDark ? SurfaceContrast::SRgb{0.075f, 0.075f, 0.085f} : SurfaceContrast::SRgb{0.93f, 0.93f, 0.95f};
+}
+
+STint resolveTint(const SResolveContext& resolveContext) {
+    const int64_t packed = resolvePresetInt(resolveContext, &SPresetValues::tintColor, &SOverridableConfig::tintColor, GlobalDefaults::TINT_COLOR);
+    return {rgbOf(packed), static_cast<float>(packed & 0xFF) / 255.0f};
+}
+
+SurfaceContrast::SRgb resolveGainColor(const SResolveContext& resolveContext) {
+    const auto&   defaults = resolveContext.isDark ? DARK_THEME_DEFAULTS : LIGHT_THEME_DEFAULTS;
+    const int64_t packed   = resolvePresetInt(resolveContext, &SPresetValues::adaptiveColor, &SOverridableConfig::adaptiveColor, defaults.adaptiveColor);
+    const float   amount   = resolvePresetFloat(resolveContext, &SPresetValues::accentMix, &SOverridableConfig::accentMix, GlobalDefaults::ACCENT_MIX);
+    // unset reads as a negative value, whatever the colour
+    const int64_t accent   = resolvePresetInt(resolveContext, &SPresetValues::accentColor, &SOverridableConfig::accentColor);
+
+    SurfaceContrast::SRgb color = rgbOf(packed);
+    if (accent >= 0 && amount > 0.0f)
+        color = SurfaceContrast::mixAccent(color, rgbOf(accent), amount);
+    return color;
+}
+
+float adaptiveContrastFor(const SResolveContext& resolveContext) {
+    // pixel mode measures nothing, whatever adaptive_contrast says
+    if (resolveAdaptiveMode(resolveContext) == EAdaptiveMode::PIXEL)
+        return 0.0f;
+
+    const float value = resolvePresetFloat(resolveContext, &SPresetValues::adaptiveContrast, &SOverridableConfig::adaptiveContrast, GlobalDefaults::ADAPTIVE_CONTRAST);
+    // not std::clamp: a NaN must read as off
+    return value > 0.0f ? std::min(value, SurfaceContrast::TARGET_MAX) : 0.0f;
+}
+
+float adaptiveSpreadFor(const SResolveContext& resolveContext) {
+    const float value = resolvePresetFloat(resolveContext, &SPresetValues::adaptiveSpread, &SOverridableConfig::adaptiveSpread, GlobalDefaults::ADAPTIVE_SPREAD);
+    return std::isfinite(value) ? std::clamp(value, ADAPTIVE_SPREAD_MIN, ADAPTIVE_SPREAD_MAX) : GlobalDefaults::ADAPTIVE_SPREAD;
+}
+
+float adaptiveFloorFor(const SResolveContext& resolveContext) {
+    const float value = resolvePresetFloat(resolveContext, &SPresetValues::adaptiveFloor, &SOverridableConfig::adaptiveFloor, GlobalDefaults::ADAPTIVE_FLOOR);
+    // not std::clamp: a NaN reads as 0
+    return value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+}
+
+float adaptiveCeilingFor(const SResolveContext& resolveContext) {
+    const float value   = resolvePresetFloat(resolveContext, &SPresetValues::adaptiveCeiling, &SOverridableConfig::adaptiveCeiling, GlobalDefaults::ADAPTIVE_CEILING);
+    const float ceiling = value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+    return std::max(ceiling, adaptiveFloorFor(resolveContext));
+}
+
+SurfaceContrast::SSettings contrastSettingsFor(const SResolveContext& ctx) {
+    const auto& defaults = ctx.isDark ? DARK_THEME_DEFAULTS : LIGHT_THEME_DEFAULTS;
+
+    SurfaceContrast::SSettings settings;
+    settings.tone.brightness       = resolvePresetFloat(ctx, &SPresetValues::brightness, &SOverridableConfig::brightness, defaults.brightness);
+    settings.tone.contrast         = resolvePresetFloat(ctx, &SPresetValues::contrast, &SOverridableConfig::contrast, defaults.contrast);
+    settings.tone.saturation       = resolvePresetFloat(ctx, &SPresetValues::saturation, &SOverridableConfig::saturation, defaults.saturation);
+    settings.tone.vibrancy         = resolvePresetFloat(ctx, &SPresetValues::vibrancy, &SOverridableConfig::vibrancy, defaults.vibrancy);
+    settings.tone.vibrancyDarkness = resolvePresetFloat(ctx, &SPresetValues::vibrancyDarkness, &SOverridableConfig::vibrancyDarkness, defaults.vibrancyDarkness);
+    settings.tone.adaptiveDim      = resolvePresetFloat(ctx, &SPresetValues::adaptiveDim, &SOverridableConfig::adaptiveDim, defaults.adaptiveDim);
+    settings.tone.adaptiveBoost    = resolvePresetFloat(ctx, &SPresetValues::adaptiveBoost, &SOverridableConfig::adaptiveBoost, defaults.adaptiveBoost);
+
+    const STint tint     = resolveTint(ctx);
+    settings.tint        = tint.color;
+    settings.gain        = resolveGainColor(ctx);
+    settings.styleAlpha  = tint.alpha;
+    settings.surface     = tintedColorFor(ctx.isDark);
+    settings.tinted      = tintedAmount();
+    settings.text        = rgbOf(resolvePresetInt(ctx, &SPresetValues::textColor, &SOverridableConfig::textColor, defaults.textColor));
+    settings.target      = adaptiveContrastFor(ctx);
+    settings.spreadPx    = adaptiveSpreadFor(ctx);
+    settings.gainFloor   = adaptiveFloorFor(ctx);
+    settings.gainCeiling = adaptiveCeilingFor(ctx);
+    return settings;
+}
+
 static void uploadThemeUniforms(const SResolveContext& ctx, const SGlassProgram& program) {
     const auto& uniforms    = program.uniforms;
     const auto& glassShader = program.shader;
@@ -44,22 +125,42 @@ CBox SSampleMap::toSample(const CBox& framebufferBox) const {
                 framebufferBox.width * scaleX, framebufferBox.height * scaleY};
 }
 
-SSampleMap sampleMapFor(const CBox& box, int downscale) {
+SSampleMap sampleMapFor(const CBox& box, const Vector2D& framebufferSize, int downscale) {
+    // Only the part of the box on the framebuffer has pixels to sample. The box's size is
+    // the client's choice and can exceed any texture size the GPU accepts. A non-finite
+    // coordinate lands on a bound, never in an int conversion.
+    const auto bounded = [](double value, double low, double high) { return value > low ? std::min(value, high) : low; };
+    const double left   = bounded(box.x, 0.0, framebufferSize.x);
+    const double top    = bounded(box.y, 0.0, framebufferSize.y);
+    const double right  = bounded(box.x + box.width, left, framebufferSize.x);
+    const double bottom = bounded(box.y + box.height, top, framebufferSize.y);
+    // The size never follows the position, or a box crossing an edge would reallocate its
+    // sample every frame: the box moved inside the framebuffer, padded.
+    const double width  = bounded(box.width, 0.0, framebufferSize.x);
+    const double height = bounded(box.height, 0.0, framebufferSize.y);
+
     SSampleMap map;
-    map.fullWidth  = static_cast<int>(box.width) + 2 * SAMPLE_PADDING_PX;
-    map.fullHeight = static_cast<int>(box.height) + 2 * SAMPLE_PADDING_PX;
+    map.fullWidth  = static_cast<int>(width) + 2 * SAMPLE_PADDING_PX;
+    map.fullHeight = static_cast<int>(height) + 2 * SAMPLE_PADDING_PX;
+    map.srcX0      = static_cast<int>(bounded(box.x, 0.0, framebufferSize.x - width)) - SAMPLE_PADDING_PX;
+    map.srcY0      = static_cast<int>(bounded(box.y, 0.0, framebufferSize.y - height)) - SAMPLE_PADDING_PX;
+    map.srcX1      = map.srcX0 + map.fullWidth;
+    map.srcY1      = map.srcY0 + map.fullHeight;
+    map.readX0     = std::max(map.srcX0, static_cast<int>(left) - SAMPLE_PADDING_PX);
+    map.readY0     = std::max(map.srcY0, static_cast<int>(top) - SAMPLE_PADDING_PX);
+    map.readX1     = std::min(map.srcX1, static_cast<int>(right) + SAMPLE_PADDING_PX);
+    map.readY1     = std::min(map.srcY1, static_cast<int>(bottom) + SAMPLE_PADDING_PX);
 
     // Reduced resolution when blur is strong enough to hide it.
     // Weak blur at half-res shows pixelation.
     map.width  = std::max(1, map.fullWidth / downscale);
     map.height = std::max(1, map.fullHeight / downscale);
-
-    map.srcX0  = static_cast<int>(box.x) - SAMPLE_PADDING_PX;
-    map.srcY0  = static_cast<int>(box.y) - SAMPLE_PADDING_PX;
-    map.srcX1  = static_cast<int>(box.x + box.width) + SAMPLE_PADDING_PX;
-    map.srcY1  = static_cast<int>(box.y + box.height) + SAMPLE_PADDING_PX;
     map.scaleX = static_cast<float>(map.width) / map.fullWidth;
     map.scaleY = static_cast<float>(map.height) / map.fullHeight;
+
+    // the glass quad still spans the whole box
+    map.uvScale  = {box.width / map.fullWidth, box.height / map.fullHeight};
+    map.uvOffset = {(box.x - map.srcX0) / map.fullWidth, (box.y - map.srcY0) / map.fullHeight};
     return map;
 }
 
@@ -80,10 +181,13 @@ bool damageCoversBox(const CBox& box, const SP<Render::IFramebuffer>& framebuffe
 }
 
 bool sampleRegionCovered(const CBox& box, const SP<Render::IFramebuffer>& source, const CRegion& damage) {
+    if (!source)
+        return false;
+
     // The exact source rect the blit reads.
-    const auto map = sampleMapFor(box, 1);
-    return damageCoversBox(CBox{static_cast<double>(map.srcX0), static_cast<double>(map.srcY0), static_cast<double>(map.srcX1 - map.srcX0),
-                                static_cast<double>(map.srcY1 - map.srcY0)},
+    const auto map = sampleMapFor(box, source->m_size, 1);
+    return damageCoversBox(CBox{static_cast<double>(map.readX0), static_cast<double>(map.readY0), static_cast<double>(map.readX1 - map.readX0),
+                                static_cast<double>(map.readY1 - map.readY0)},
                            source, damage);
 }
 
@@ -99,23 +203,19 @@ SFoldedBlur foldBlurPasses(float radius, int iterations) noexcept {
 }
 
 void sampleBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sampleFramebuffer,
-                       SP<Render::IFramebuffer> sourceFramebuffer, CBox box, Vector2D& outPaddingRatio, int downscale) {
+                       SP<Render::IFramebuffer> sourceFramebuffer, CBox box, SSampleMap& outMap, int downscale) {
     if (!sourceFramebuffer)
         return;
 
     Diagnostics::CScopedStageTimer stageTimer(ctx, Diagnostics::EStage::SampleBackground);
 
-    const int  pad = SAMPLE_PADDING_PX;
-    const auto map = sampleMapFor(box, downscale);
-
-    int fullWidth  = map.fullWidth;
-    int fullHeight = map.fullHeight;
+    const auto map = sampleMapFor(box, sourceFramebuffer->m_size, downscale);
 
     // Full-res source pixels this call blits, before any downscale — what the
     // GPU actually reads off the source framebuffer, not the (possibly
     // half-res) destination the sample FBO ends up holding.
     if (const auto monitor = ctx.m_data.pMonitor.lock())
-        Diagnostics::recordSampledPixels(monitor->m_id, static_cast<double>(fullWidth) * static_cast<double>(fullHeight));
+        Diagnostics::recordSampledPixels(monitor->m_id, static_cast<double>(map.readX1 - map.readX0) * static_cast<double>(map.readY1 - map.readY0));
 
     int sampleWidth  = map.width;
     int sampleHeight = map.height;
@@ -128,36 +228,34 @@ void sampleBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sam
         sampleFramebuffer->m_drmFormat != sourceFramebuffer->m_drmFormat)
         sampleFramebuffer->alloc(sampleWidth, sampleHeight, sourceFramebuffer->m_drmFormat);
 
-    int srcX0 = map.srcX0;
-    int srcX1 = map.srcX1;
-    int srcY0 = map.srcY0;
-    int srcY1 = map.srcY1;
+    int srcX0 = map.readX0;
+    int srcX1 = map.readX1;
+    int srcY0 = map.readY0;
+    int srcY1 = map.readY1;
 
     // Clamp source coordinates to framebuffer bounds to avoid reading black/undefined pixels
     int framebufferWidth  = static_cast<int>(sourceFramebuffer->m_size.x);
     int framebufferHeight = static_cast<int>(sourceFramebuffer->m_size.y);
 
-    // Destination coords in downscaled FBO space
-    int dstX0 = 0, dstY0 = 0, dstX1 = sampleWidth, dstY1 = sampleHeight;
-
     // Scale destination adjustments proportionally for the downscaled FBO
     const float xScale = map.scaleX;
     const float yScale = map.scaleY;
 
-    // Tracks whether any clamp shrank the destination rect below the full FBO,
+    // Destination coords in downscaled FBO space: the read part's place in the sample
+    int dstX0 = static_cast<int>((srcX0 - map.srcX0) * xScale), dstY0 = static_cast<int>((srcY0 - map.srcY0) * yScale);
+    int dstX1 = sampleWidth - static_cast<int>((map.srcX1 - srcX1) * xScale);
+    int dstY1 = sampleHeight - static_cast<int>((map.srcY1 - srcY1) * yScale);
+
+    // Tracks whether the destination rect is smaller than the full FBO,
     // which is the only case that can leave uninitialized texels after the blit.
-    bool destinationClamped = false;
+    bool destinationClamped = dstX0 > 0 || dstY0 > 0 || dstX1 < sampleWidth || dstY1 < sampleHeight;
 
     if (srcX0 < 0) { dstX0 += static_cast<int>(-srcX0 * xScale); srcX0 = 0; destinationClamped = true; }
     if (srcY0 < 0) { dstY0 += static_cast<int>(-srcY0 * yScale); srcY0 = 0; destinationClamped = true; }
     if (srcX1 > framebufferWidth)  { dstX1 -= static_cast<int>((srcX1 - framebufferWidth) * xScale);  srcX1 = framebufferWidth; destinationClamped = true; }
     if (srcY1 > framebufferHeight) { dstY1 -= static_cast<int>((srcY1 - framebufferHeight) * yScale); srcY1 = framebufferHeight; destinationClamped = true; }
 
-    // Padding ratio is relative to the logical content area (resolution-independent)
-    outPaddingRatio = Vector2D(
-        static_cast<double>(pad) / fullWidth,
-        static_cast<double>(pad) / fullHeight
-    );
+    outMap = map;
 
     // The render pass scissors each element to its damage region.
     // That scissor state leaks here and clips glBlitFramebuffer on the
@@ -187,7 +285,7 @@ void sampleBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sam
 }
 
 void blendOwnContent(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sampleFramebuffer, PHLWINDOW window,
-                      PHLMONITOR monitor, const CBox& box, int downscale, float amount, float cornerRadius, float roundingPower) {
+                      PHLMONITOR monitor, const CBox& box, const SSampleMap& map, float amount, float cornerRadius, float roundingPower) {
     if (amount <= 0.0f || !sampleFramebuffer || !window || !monitor)
         return;
 
@@ -201,11 +299,10 @@ void blendOwnContent(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& samp
     if (!root)
         return;
 
-    const auto     map    = sampleMapFor(box, downscale);
     const Vector2D fbSize = sampleFramebuffer->m_size;
 
-    // The map only describes this framebuffer if sampleBackground() sized it from the
-    // same box; otherwise boxes would project against one size and rasterise into another.
+    // The map only describes this framebuffer if sampleBackground() sized it with this
+    // map; otherwise boxes would project against one size and rasterise into another.
     if (fbSize.x != map.width || fbSize.y != map.height)
         return;
 
@@ -338,7 +435,8 @@ void blurBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer> sample
         blurTempFramebuffer->m_drmFormat != sampleFramebuffer->m_drmFormat)
         blurTempFramebuffer->alloc(width, height, sampleFramebuffer->m_drmFormat);
 
-    // An allocation that failed (out of GPU memory) leaves no texture to ping-pong through.
+    // Hyprland aborts on a framebuffer it cannot complete instead of failing here: what keeps
+    // this allocation possible is the bounded sample size (sampleMapFor()).
     if (!blurTempFramebuffer->isAllocated() || !blurTempFramebuffer->getTexture() || !sampleFramebuffer->getTexture())
         return;
 
@@ -402,6 +500,12 @@ bool buildMaskField(SP<Render::IFramebuffer>& fieldFramebuffer, SMaskInfo& mask,
     auto& shaderManager = g_pGlobalState->shaderManager;
     if (!shaderManager.isInitialized() || !callerFramebuffer || mask.textureId == 0 || sigmaPx < 0.5f ||
         box.w < 1.0 || box.h < 1.0 || maskTextureSize.x < 1.0 || maskTextureSize.y < 1.0)
+        return false;
+
+    // The box is the app's own choice, and Hyprland aborts on a framebuffer too large for
+    // the GPU. A layer that reaches this far past the screen keeps the bounding-box shape.
+    // Written so that a NaN is refused too.
+    if (!(box.w <= 2.0 * maskTextureSize.x && box.h <= 2.0 * maskTextureSize.y))
         return false;
 
     // Room around the box for the blur to fall off into "not covered".
@@ -559,8 +663,9 @@ void applyGlassEffect(Render::CRenderContext& ctx,
                        SP<Render::IFramebuffer> sampleFramebuffer, SP<Render::IFramebuffer> targetFramebuffer,
                        const CBox& box,
                        float alpha, const std::array<float, 4>& radii, float roundingPower,
-                       const Vector2D& paddingRatio, const SResolveContext& resolveContext,
-                       const SMaskInfo* mask, float focusLight, const SFrostInput* frost, bool pressedHere) {
+                       const SSampleMap& sampleMap, const SResolveContext& resolveContext,
+                       const SMaskInfo* mask, float focusLight, const SFrostInput* frost, std::optional<float> gainAlpha,
+                       const SAdaptiveMap* adaptiveMap, bool pressedHere) {
     if (!sampleFramebuffer || !targetFramebuffer)
         return;
 
@@ -670,14 +775,15 @@ void applyGlassEffect(Render::CRenderContext& ctx,
     glUniform1f(uniforms.lensMaxPx, lensDistortionValue * minDimensionPx * 0.006f);
 
     // inf * 0 at a square lens corner would give NaN offsets
-    const float refractionStrengthValue = resolvePresetFloat(resolveContext, &SPresetValues::refractionStrength, &SOverridableConfig::refractionStrength);
+    const float refractionStrengthValue = resolvePresetFloat(
+        resolveContext, &SPresetValues::refractionStrength, &SOverridableConfig::refractionStrength, GlobalDefaults::REFRACTION_STRENGTH);
     glUniform1f(uniforms.refractionStrength,  std::isfinite(refractionStrengthValue) ? refractionStrengthValue : 0.0f);
     glUniform1f(uniforms.noiseStrength,       resolvePresetFloat(resolveContext, &SPresetValues::noiseStrength, &SOverridableConfig::noiseStrength));
     glUniform1f(uniforms.chromaticAberration, resolvePresetFloat(resolveContext, &SPresetValues::chromaticAberration, &SOverridableConfig::chromaticAberration));
     glUniform1f(uniforms.fresnelStrength,     resolvePresetFloat(resolveContext, &SPresetValues::fresnelStrength, &SOverridableConfig::fresnelStrength));
     glUniform1f(uniforms.specularStrength,    resolvePresetFloat(resolveContext, &SPresetValues::specularStrength, &SOverridableConfig::specularStrength));
     glUniform1f(uniforms.specularAngle,       resolvePresetFloat(resolveContext, &SPresetValues::specularAngle, &SOverridableConfig::specularAngle));
-    glUniform1f(uniforms.glassOpacity,        resolvePresetFloat(resolveContext, &SPresetValues::glassOpacity, &SOverridableConfig::glassOpacity) * alpha);
+    glUniform1f(uniforms.glassOpacity,        resolvePresetFloat(resolveContext, &SPresetValues::glassOpacity, &SOverridableConfig::glassOpacity, GlobalDefaults::GLASS_OPACITY) * alpha);
     glUniform1f(uniforms.edgeThickness,       edgeThicknessValue);
     glUniform1f(uniforms.lensDistortion,      lensDistortionValue);
     glUniform1f(uniforms.refractionFlow,      resolvePresetFloat(resolveContext, &SPresetValues::refractionFlow, &SOverridableConfig::refractionFlow));
@@ -728,10 +834,8 @@ void applyGlassEffect(Render::CRenderContext& ctx,
 
     // Clear / Tinted: tinted panes lean toward the theme's own surface colour.
     glUniform1f(uniforms.tinted, tintedAmount());
-    if (resolveContext.isDark)
-        glUniform3f(uniforms.tintedColor, 0.075f, 0.075f, 0.085f);
-    else
-        glUniform3f(uniforms.tintedColor, 0.93f, 0.93f, 0.95f);
+    const auto tintedColor = tintedColorFor(resolveContext.isDark);
+    glUniform3f(uniforms.tintedColor, tintedColor.r, tintedColor.g, tintedColor.b);
     const auto& cfg = g_pGlobalState->config;
     glUniform1f(uniforms.rimLevel, cfg.edgeHighlight ? std::max(static_cast<float>(**cfg.edgeHighlight), 0.0f) : 1.0f);
     // Rim light at rest (none / top / diagonal), the dark edge (Apple's 27
@@ -766,13 +870,30 @@ void applyGlassEffect(Render::CRenderContext& ctx,
     } else
         glUniform1f(uniforms.pressGlow, 0.0f);
 
-    const int64_t tintColorValue = resolvePresetInt(resolveContext, &SPresetValues::tintColor, &SOverridableConfig::tintColor);
-    glUniform3f(uniforms.tintColor,
-        static_cast<float>((tintColorValue >> 24) & 0xFF) / 255.0f,
-        static_cast<float>((tintColorValue >> 16) & 0xFF) / 255.0f,
-        static_cast<float>((tintColorValue >> 8) & 0xFF) / 255.0f);
-    glUniform1f(uniforms.tintAlpha,
-        static_cast<float>(tintColorValue & 0xFF) / 255.0f);
+    const STint tint = resolveTint(resolveContext);
+    glUniform3f(uniforms.tintColor, tint.color.r, tint.color.g, tint.color.b);
+    glUniform1f(uniforms.tintAlpha, tint.alpha);
+    const bool mapped = adaptiveMap && adaptiveMap->texture != 0;
+    // with no gain drawn its colour is not resolved: the shader mixes it in at alpha 0
+    if (gainAlpha || mapped) {
+        const SurfaceContrast::SRgb gain = resolveGainColor(resolveContext);
+        glUniform3f(uniforms.gainColor, gain.r, gain.g, gain.b);
+    }
+    glUniform1f(uniforms.gainAlpha, gainAlpha.value_or(0.0f));
+
+    // adaptive_mode = local: the map on its own unit; every draw says whether it is used, the program keeps its uniforms
+    if (mapped) {
+        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0 + ADAPTIVE_MAP_TEXTURE_UNIT);
+        glBindTexture(GL_TEXTURE_2D, adaptiveMap->texture);
+        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
+        glUniform1i(uniforms.adaptiveLocal, 1);
+        glUniform1i(uniforms.adaptiveMap, ADAPTIVE_MAP_TEXTURE_UNIT);
+        glUniform2f(uniforms.adaptiveMapSize, static_cast<float>(adaptiveMap->width), static_cast<float>(adaptiveMap->height));
+        glUniform2f(uniforms.adaptiveMapUVScale, static_cast<float>(adaptiveMap->uvScale.x), static_cast<float>(adaptiveMap->uvScale.y));
+        glUniform2f(uniforms.adaptiveMapUVOffset, static_cast<float>(adaptiveMap->uvOffset.x), static_cast<float>(adaptiveMap->uvOffset.y));
+    } else {
+        glUniform1i(uniforms.adaptiveLocal, 0);
+    }
 
     const int64_t fresnelColorValue = resolvePresetInt(resolveContext, &SPresetValues::fresnelColor, &SOverridableConfig::fresnelColor);
     glUniform3f(uniforms.fresnelColor,
@@ -790,9 +911,8 @@ void applyGlassEffect(Render::CRenderContext& ctx,
     glUniform1f(uniforms.bevelColorAlpha,
         static_cast<float>(bevelColorValue & 0xFF) / 255.0f);
 
-    glUniform2f(uniforms.uvPadding,
-        static_cast<float>(paddingRatio.x),
-        static_cast<float>(paddingRatio.y));
+    glUniform2f(uniforms.texUVOffset, static_cast<float>(sampleMap.uvOffset.x), static_cast<float>(sampleMap.uvOffset.y));
+    glUniform2f(uniforms.texUVScale, static_cast<float>(sampleMap.uvScale.x), static_cast<float>(sampleMap.uvScale.y));
 
     // Layers only: enable mask and provide UV mapping from the glass quad into
     // the monitor-sized temp FBO. Windows use useMask=0 (no masking).

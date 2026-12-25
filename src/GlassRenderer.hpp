@@ -1,10 +1,12 @@
 #pragma once
 
 #include "PluginConfig.hpp"
+#include "SurfaceContrast.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <GLES3/gl32.h>
 #include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <hyprland/src/render/Framebuffer.hpp>
@@ -113,7 +115,7 @@ struct SMaskInfo {
     std::optional<CBox> clipBox;
 
     // Maps the glass quad's own UV (spanning the full drawn box) into the
-    // sample texture's own normalized space, applied before uvPadding
+    // sample texture's own normalized space, applied before toTexUV()
     // (toSampleBoxUV() in Shaders.hpp). Identity (no-op) unless
     // sampleBackground() was given a box smaller than the drawn quad —
     // PROTOCOL_REGION layers only; see GlassLayerSurface.cpp.
@@ -157,18 +159,36 @@ bool buildMaskField(SP<Render::IFramebuffer>& fieldFramebuffer, SMaskInfo& mask,
                     const CBox& box, float sigmaPx, SP<Render::IFramebuffer> callerFramebuffer);
 
 // Affine map from source-framebuffer pixels into the sample framebuffer.
-// sampleBackground() blits through it and blendOwnContent() draws through it;
-// both derive every coordinate from here so the two can never drift apart.
+// sampleBackground() blits through it, blendOwnContent() draws through it and the glass
+// shader reads through it; all derive every coordinate from here so they never drift apart.
+// Its size is the box's, at most the framebuffer's, plus SAMPLE_PADDING_PX on each side,
+// whatever the box's size or position: a box crossing a framebuffer edge keeps its sample
+// framebuffer. Only the part of the box on the framebuffer, padded, is read into it.
 struct SSampleMap {
-    int   fullWidth = 1, fullHeight = 1;              // padded box, framebuffer pixels
+    int   fullWidth = 1, fullHeight = 1;              // sampled rect, framebuffer pixels
     int   width = 1, height = 1;                      // sample framebuffer size
-    int   srcX0 = 0, srcY0 = 0, srcX1 = 1, srcY1 = 1; // padded box in source pixels, (srcX0, srcY0) lands on sample (0, 0)
+    int   srcX0 = 0, srcY0 = 0, srcX1 = 1, srcY1 = 1; // sampled rect in source pixels, (srcX0, srcY0) lands on sample (0, 0)
+    int   readX0 = 0, readY0 = 0, readX1 = 1, readY1 = 1; // the part of it read from the framebuffer
     float scaleX = 1, scaleY = 1;
+    // the box's own UV -> sample texture UV (toTexUV() in Shaders.hpp); identity until a sample is taken
+    Vector2D uvOffset{0.0, 0.0};
+    Vector2D uvScale{1.0, 1.0};
 
     [[nodiscard]] CBox toSample(const CBox& framebufferBox) const;
 };
 
-[[nodiscard]] SSampleMap sampleMapFor(const CBox& box, int downscale);
+// adaptive_mode = local: the small map of the backdrop the glass shader reads (see ContrastMeter.hpp). texture 0 = none: the
+// shader then draws with the flat gain alpha. uvScale/uvOffset take the drawn box's UV (v_texcoord) to the map's UV.
+inline constexpr int ADAPTIVE_MAP_TEXTURE_UNIT = 4; // 0 is the sample, 1 the layer mask, 2 frost, 3 contour
+
+struct SAdaptiveMap {
+    GLuint   texture = 0;
+    int      width = 1, height = 1; // texels
+    Vector2D uvScale{1.0, 1.0};
+    Vector2D uvOffset{0.0, 0.0};
+};
+
+[[nodiscard]] SSampleMap sampleMapFor(const CBox& box, const Vector2D& framebufferSize, int downscale);
 
 // True when every pixel of `box`, clipped to the framebuffer, lies inside `damage`: the
 // frame redraws all of it. The only coverage predicate; sampleRegionCovered() asks it for
@@ -182,13 +202,13 @@ struct SSampleMap {
 [[nodiscard]] bool sampleRegionCovered(const CBox& box, const SP<Render::IFramebuffer>& source, const CRegion& damage);
 
 void sampleBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sampleFramebuffer,
-                       SP<Render::IFramebuffer> sourceFramebuffer, CBox box, Vector2D& outPaddingRatio, int downscale = 1);
+                       SP<Render::IFramebuffer> sourceFramebuffer, CBox box, SSampleMap& outMap, int downscale = 1);
 
 // Draws the window's own committed surfaces over the sampled background, so the
 // blur that follows works on a mix of the desktop and the window's own content.
-// box is the same framebuffer-space box sampleBackground() was given.
+// box and map: the framebuffer-space box sampleBackground() was given and the map it wrote.
 void blendOwnContent(Render::CRenderContext& ctx, SP<Render::IFramebuffer>& sampleFramebuffer, PHLWINDOW window,
-                      PHLMONITOR monitor, const CBox& box, int downscale, float amount, float cornerRadius, float roundingPower);
+                      PHLMONITOR monitor, const CBox& box, const SSampleMap& map, float amount, float cornerRadius, float roundingPower);
 
 // callerFramebuffer is re-bound after the blur ping-pong; the viewport is
 // restored from its size so it always matches the re-bound framebuffer.
@@ -211,6 +231,33 @@ struct SFrostInput {
     float                    amount = 0.0f;
 };
 
+// The style's tint a draw resolves: tint_color and its alpha, as set.
+struct STint {
+    SurfaceContrast::SRgb color;
+    float                 alpha;
+};
+
+[[nodiscard]] STint resolveTint(const SResolveContext& resolveContext);
+
+// The colour the gain lays over the glass: adaptive_color (the theme default when unset) mixed toward accent_color by accent_mix.
+[[nodiscard]] SurfaceContrast::SRgb resolveGainColor(const SResolveContext& resolveContext);
+
+// adaptive_contrast, clamped: 0 when it is off, which includes adaptive_mode = pixel.
+[[nodiscard]] float adaptiveContrastFor(const SResolveContext& resolveContext);
+
+inline constexpr float ADAPTIVE_SPREAD_MIN = 16.0f;
+inline constexpr float ADAPTIVE_SPREAD_MAX = 2000.0f;
+
+// adaptive_spread in logical pixels, clamped.
+[[nodiscard]] float adaptiveSpreadFor(const SResolveContext& resolveContext);
+
+// adaptive_floor and adaptive_ceiling, each clamped to 0..1; the ceiling is never under the floor.
+[[nodiscard]] float adaptiveFloorFor(const SResolveContext& resolveContext);
+[[nodiscard]] float adaptiveCeilingFor(const SResolveContext& resolveContext);
+
+// What the gain is worked out from, resolved as applyGlassEffect() resolves it.
+[[nodiscard]] SurfaceContrast::SSettings contrastSettingsFor(const SResolveContext& resolveContext);
+
 // When mask is non-null (layers only), the shader composites the surface content
 // over the glass effect in a single pass. When mask is null (windows), the shader
 // outputs the glass effect alone.
@@ -225,6 +272,11 @@ struct SFrostInput {
 //
 // frost: windows only, null when the glass is not frosted right now (see SFrostInput).
 //
+// gainAlpha: the alpha of the gain layer (adaptive_color) over the style's tint; none = 0. In local mode the map's alpha
+// replaces it.
+//
+// adaptiveMap: adaptive_mode = local; null or texture 0 when the surface has no map (yet).
+//
 // pressedHere: this is the window or layer the touch light was pressed on (it
 // fills with light; every other pane only catches the spill).
 //
@@ -234,8 +286,9 @@ void applyGlassEffect(Render::CRenderContext& ctx,
                        SP<Render::IFramebuffer> sampleFramebuffer, SP<Render::IFramebuffer> targetFramebuffer,
                        const CBox& box,
                        float alpha, const std::array<float, 4>& radii, float roundingPower,
-                       const Vector2D& paddingRatio, const SResolveContext& resolveContext,
+                       const SSampleMap& sampleMap, const SResolveContext& resolveContext,
                        const SMaskInfo* mask = nullptr, float focusLight = 0.0f, const SFrostInput* frost = nullptr,
+                       std::optional<float> gainAlpha = std::nullopt, const SAdaptiveMap* adaptiveMap = nullptr,
                        bool pressedHere = false);
 
 } // namespace GlassRenderer

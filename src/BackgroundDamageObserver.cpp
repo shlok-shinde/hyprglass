@@ -7,9 +7,11 @@
 #include "WindowGeometry.hpp"
 
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
+#include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/protocols/core/Subcompositor.hpp>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <optional>
 
 using namespace Desktop::View;
 
@@ -70,6 +73,34 @@ namespace {
 
         const auto ownerWl = CWLSurface::fromResource(ownerRootSurface(resource));
         return ownerWl ? CWindow::fromView(ownerWl->view()) : nullptr;
+    }
+
+    // Where a surface that belongs to no window is drawn: windows come after the bottom
+    // level and before the top one, and the popups of any layer after every window and layer.
+    struct SShellPlace {
+        uint32_t level = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+        bool     popup = false;
+
+        [[nodiscard]] bool aboveWindows() const {
+            return popup || level > ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+        }
+        [[nodiscard]] bool aboveLayer(uint32_t other) const {
+            return popup || level > other;
+        }
+    };
+
+    std::optional<SShellPlace> shellPlace(const SP<CWLSurfaceResource>& resource) {
+        const auto ownerWl   = CWLSurface::fromResource(ownerRootSurface(resource));
+        const auto ownerView = ownerWl ? ownerWl->view() : nullptr;
+        if (!ownerView)
+            return std::nullopt;
+
+        if (const auto layer = CLayerSurface::fromView(ownerView))
+            return SShellPlace{.level = layer->m_layer, .popup = false};
+
+        const auto popup = CPopup::fromView(ownerView);
+        const auto layer = popup ? popup->layerOwner() : nullptr;
+        return layer ? std::optional(SShellPlace{.level = layer->m_layer, .popup = true}) : std::nullopt;
     }
 
     // Mirrors Hyprland's own commit-time damage gates (Window.cpp, Subsurface.cpp,
@@ -137,12 +168,6 @@ namespace {
         });
     }
 
-    bool surfaceInTree(const SP<CWLSurfaceResource>& surface, const SP<CWLSurfaceResource>& root) {
-        if (!root)
-            return false;
-        return root->findFirstPreorder([&surface](SP<CWLSurfaceResource> candidate) { return candidate == surface; }) != nullptr;
-    }
-
     // A contour layer's outline was traced from its own content: a commit that changes that
     // content makes it stale. Unconditional like damageSelfSamplingWindow(): it has nothing to
     // do with live resample, only with what the layer itself draws.
@@ -159,11 +184,11 @@ namespace {
                 continue;
 
             const auto layer = state->getLayerSurface();
-            if (!layer || !layer->mapped() || !layer->wlSurface())
+            if (!layer || !layer->mapped())
                 continue;
 
-            // the layer's own surfaces, not its popups: those are not in what the field was traced from
-            if (surfaceInTree(resource, layer->wlSurface()->resource()))
+            // only the surfaces the field was traced from: the layer's tree, or its popup's
+            if (state->ownsContentSurface(resource))
                 state->markContourContentChanged();
         }
     }
@@ -184,7 +209,7 @@ namespace {
 
         // cheap skip when nothing can want a live resample
         const bool layersWantLive  = (config.layersLiveResample && **config.layersLiveResample) ||
-            std::ranges::any_of(g_pGlobalState->layerNamespaceLiveResample, [](const auto& kv) { return kv.second; });
+            std::ranges::any_of(g_pGlobalState->layerNamespaceSettings, [](const auto& entry) { return entry.second.surface.liveResample.value_or(false); });
         const bool windowsWantLive = config.windowsLiveResample && **config.windowsLiveResample;
         if (!layersWantLive && !windowsWantLive)
             return;
@@ -209,6 +234,14 @@ namespace {
         if (!passesVisibilityGate(view, committingWindow))
             return;
 
+        // What is drawn over a glass is never seen through it. The shell's bar and dock redraw
+        // often (a clock, a dock whose icons grow under the pointer), over every window: without
+        // this each of their frames would blur the glass of the windows under them again.
+        const auto place        = committingWindow ? std::nullopt : shellPlace(resource);
+        const bool aboveWindows = place && place->aboveWindows();
+        if (aboveWindows && !layersWantLive)
+            return;
+
         // nullopt for anything Hyprland would not render (and for IME popups, which
         // cannot be placed globally at all) — skipping is the only correct answer
         const auto box = wlSurface->getSurfaceBoxGlobal();
@@ -216,12 +249,15 @@ namespace {
             return;
 
         CRegion damage = wlSurface->computeDamage(box);
-        if (damage.empty())
-            return;
 
         // X11 clients draw at their own scale; only a window root carries it
         if (viewWindow && viewWindow->backend().isX11() && viewWindow->backend().surfaceScale() != 1.f)
             damage.scale(1.0 / viewWindow->backend().surfaceScale());
+
+        // Hyprland's damageSurface ran first and consumed a dmabuf commit's damage
+        // (accumulateBufferDamage clears it): the bit is set, so the whole surface may have changed
+        if (damage.empty())
+            damage = CRegion(CBox{0.0, 0.0, box->w, box->h});
 
         // the animated origin, not Hyprland's animation goal: it is where the
         // content is actually drawn this frame
@@ -234,6 +270,10 @@ namespace {
                 continue;
 
             if (!state->liveResampleEnabled())
+                continue;
+
+            // a popup's glass sees every layer: popups are drawn last
+            if (place && state->target() == CGlassLayerSurface::ETarget::SURFACE && place->aboveLayer(layer->m_layer))
                 continue;
 
             // PROTOCOL_REGION: a commit overlapping only the non-region part of the
@@ -255,16 +295,18 @@ namespace {
                 // be marked dirty.
                 sampleBox.expand(GlassRenderer::SAMPLE_PADDING_PX / monScale);
             } else {
-                sampleBox = CBox{layer->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT),
-                                  layer->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+                const auto glassBox = state->globalBox();
+                if (!glassBox)
+                    continue; // popup not drawn: nothing sampled
+                sampleBox = *glassBox;
                 sampleBox.expand(GlassRenderer::SAMPLE_PADDING_PX / monScale);
             }
 
             if (!sampleBox.overlaps(damagedBox))
                 continue;
 
-            // a layer's own content is not its background
-            if (surfaceInTree(resource, layer->wlSurface() ? layer->wlSurface()->resource() : nullptr))
+            // what the glass draws on top is not its background
+            if (state->ownsContentSurface(resource))
                 continue;
 
             state->markBackgroundDirty();
@@ -272,7 +314,7 @@ namespace {
 
         // Single global switch: unlike layers, windows have no per-namespace
         // live-resample override to fall back on.
-        if (windowsWantLive) {
+        if (windowsWantLive && !aboveWindows) {
             for (const auto& decorationRef : g_pGlobalState->decorations) {
                 auto* decoration = decorationRef.get();
                 if (!decoration)

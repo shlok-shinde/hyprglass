@@ -1,8 +1,10 @@
 #pragma once
 
+#include "ContrastMeter.hpp"
 #include "GlassRenderer.hpp"
 #include "PluginConfig.hpp"
 
+#include <array>
 #include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/render/Framebuffer.hpp>
@@ -23,8 +25,8 @@
 //     CRenderPass::add() hook time and threaded through the pre/post
 //     elements' own data (see GlassSubsurfacePassElement/CompositeElement);
 //   - the item's own rendered-surface redirect target is one of
-//     g_pGlobalState->subsurfaceTempFramebuffers, keyed by the item's
-//     monitor and shared/reused serially by every glassed item on that
+//     g_pGlobalState->sharedTempFramebuffers, keyed by the item's
+//     monitor and shared/reused serially by every glassed item and layer popup on that
 //     monitor in the frame (not owned per-instance here) — see Globals.hpp
 //     for why that's safe.
 // Preset hint as seen by one draw: what the client asked for, and whether it
@@ -77,7 +79,7 @@ class CGlassSubsurfaceState {
     WP<CWLSurfaceResource>   m_surface;
     PHLWINDOWREF             m_window;
     SP<Render::IFramebuffer> m_sampleFramebuffer; // box-sized, per-item (small)
-    Vector2D                 m_samplePaddingRatio;
+    GlassRenderer::SSampleMap m_sampleMap;
     bool                     m_hasCachedSample = false;
 
     // The pixelBox the cached sample was taken at, to force a resample when the item itself moves
@@ -105,6 +107,12 @@ class CGlassSubsurfaceState {
     float                 m_lastRoundingPower = 2.0f;
     std::string           m_lastResolvedPreset;
     SPresetHintOutcome    m_lastPresetHint;
+
+    // The measured glass box of the sample and the eased gain (see ContrastMeter.hpp). The sample is the
+    // whole item box, the glass only the region extents (or the client's own box), so the box measured is
+    // kept and measured again when it changes with the sample cached.
+    SurfaceContrast::CContrastMeter m_contrast;
+    std::array<double, 4>           m_contrastBox{-1.0, -1.0, -1.0, -1.0}; // offset and size in px, as in SMaskInfo
 
     [[nodiscard]] bool        resolveThemeIsDark() const;
     [[nodiscard]] std::string resolvePresetName(SPresetHintOutcome* hintOutcome = nullptr) const;

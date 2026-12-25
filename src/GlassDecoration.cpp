@@ -360,6 +360,7 @@ void CGlassDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, flo
         m_lastSelfSample         = 0.0f;
         m_lastFocusLightStrength = 0.0f;
         m_frost.reset();
+        m_contrast.release();
 
         // Only count a skip that resolveEnabled() itself attributes to
         // skip_opaque_windows — a tag or global-disable skip doesn't have a
@@ -489,12 +490,9 @@ bool CGlassDecoration::wantsBackgroundResample(Render::CRenderContext& ctx, PHLM
     const float blurStrength              = resolvePresetFloat(resolveContext, &SPresetValues::blurStrength, &SOverridableConfig::blurStrength) * tintedBlurScale();
     const int   downscale                 = blurStrength >= GlassRenderer::BLUR_DOWNSCALE_THRESHOLD ? GlassRenderer::BLUR_DOWNSCALE_MAX : 1;
 
-    const int fullWidth  = static_cast<int>(windowBox.w) + 2 * GlassRenderer::SAMPLE_PADDING_PX;
-    const int fullHeight = static_cast<int>(windowBox.h) + 2 * GlassRenderer::SAMPLE_PADDING_PX;
-    const int requiredWidth  = std::max(1, fullWidth / downscale);
-    const int requiredHeight = std::max(1, fullHeight / downscale);
+    const auto required = GlassRenderer::sampleMapFor(windowBox, source->m_size, downscale);
 
-    if (m_sampleFramebuffer->m_size.x != requiredWidth || m_sampleFramebuffer->m_size.y != requiredHeight ||
+    if (m_sampleFramebuffer->m_size.x != required.width || m_sampleFramebuffer->m_size.y != required.height ||
         m_sampleFramebuffer->m_drmFormat != source->m_drmFormat)
         return true;
 
@@ -612,13 +610,13 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
             float blurStrength   = resolvePresetFloat(resolveContext, &SPresetValues::blurStrength, &SOverridableConfig::blurStrength) * tintedBlurScale();
             int downscale        = blurStrength >= GlassRenderer::BLUR_DOWNSCALE_THRESHOLD ? GlassRenderer::BLUR_DOWNSCALE_MAX : 1;
 
-            GlassRenderer::sampleBackground(ctx, m_sampleFramebuffer, xray ? snapshot : source, windowBox, m_samplePaddingRatio, downscale);
+            GlassRenderer::sampleBackground(ctx, m_sampleFramebuffer, xray ? snapshot : source, windowBox, m_sampleMap, downscale);
 
             // Only here, on a real (non-cached) sample: blending onto a cache-hit
             // frame would double-composite our own content over an already-blurred FBO.
             if (m_lastSelfSample > 0.0f)
                 GlassRenderer::blendOwnContent(ctx, m_sampleFramebuffer, window, monitor, windowBox,
-                                               downscale, m_lastSelfSample, cornerRadius, roundingPower);
+                                               m_sampleMap, m_lastSelfSample, cornerRadius, roundingPower);
 
             float blurRadius     = blurStrength * 12.0f / downscale;
             int blurIterations   = std::clamp(static_cast<int>(resolvePresetInt(resolveContext, &SPresetValues::blurIterations, &SOverridableConfig::blurIterations)), 1, 5);
@@ -632,6 +630,7 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
             GlassRenderer::blurBackground(ctx, m_sampleFramebuffer, blurRadius, blurIterations, source);
 
             m_frost.sampleChanged();
+            m_contrast.sampleChanged();
 
             m_hasCachedSample       = true;
             m_cachedFromSnapshot    = xray;
@@ -661,6 +660,14 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
 
     if (sampleOnly)
         return;
+
+    // the gain over the glass (adaptive_mode); in the default "pixel" mode nothing is measured
+    const float            logicalScale = monitorScale > 0.0f ? monitorScale : 1.0f;
+    const Vector2D         logicalSize(windowBox.w / logicalScale, windowBox.h / logicalScale);
+    const auto             gain = m_contrast.drive(resolveContext, monitorId, m_sampleFramebuffer, m_sampleMap, source, logicalSize);
+    // stops once the measure is in and the gain settled
+    if (gain.needsFrame)
+        damageGlassBox(window);
 
     // Frost: blurred further where windows lie behind, clear over the wallpaper. X-ray
     // shows no window behind the glass, and a fullscreen window has nothing behind it.
@@ -711,8 +718,8 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
     GlassRenderer::applyGlassEffect(ctx, m_sampleFramebuffer, source,
                                      windowBox, glassAlpha,
                                      std::array<float, 4>{cornerRadius, cornerRadius, cornerRadius, cornerRadius},
-                                     roundingPower, m_samplePaddingRatio, resolveContext, nullptr, focusLight,
-                                     frostInput.copy ? &frostInput : nullptr, TouchLight::pressedOn(window));
+                                     roundingPower, m_sampleMap, resolveContext, nullptr, focusLight,
+                                     frostInput.copy ? &frostInput : nullptr, gain.alpha, &gain.map, TouchLight::pressedOn(window));
 }
 
 eDecorationType CGlassDecoration::getDecorationType() {

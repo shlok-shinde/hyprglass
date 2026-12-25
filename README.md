@@ -84,8 +84,57 @@ hl.plugin.load("/path/to/hyprglass.so")
 git clone https://github.com/hyprnux/hyprglass && cd hyprglass
 git checkout hyprland-0.57   # branch of your Hyprland version; stay on main for hyprland-git
 make
+make test   # optional, needs no Hyprland
 hyprctl plugin load $(pwd)/hyprglass.so
 ```
+
+### Arch Linux (Hyprnux repository)
+
+The Hyprnux repository has a `hyprglass` package, rebuilt with every Hyprland update. Add the repository (next section), then:
+
+```bash
+sudo pacman -S hyprglass
+```
+
+The plugin is installed at `/usr/lib/hyprglass/hyprglass.so`. Hyprnux loads it by itself; elsewhere, load it from your config:
+
+```lua
+hl.plugin.load("/usr/lib/hyprglass/hyprglass.so")
+```
+
+## Add the Hyprnux repository
+
+Hyprnux has its own pacman repository, named `hyprnux-testing`. It is signed, so pacman can check every package. You add it once per machine, in three steps:
+
+1. **Show the key and check the fingerprint.** Get the repository key and look at it:
+
+   ```bash
+   curl -fsSLO https://www.hyprnux.org/hyprnux.gpg
+   gpg --show-keys hyprnux.gpg
+   ```
+
+   `pub` is the first line of the key's description; the line under it must read:
+
+   ```text
+   BF3FA18AE63F226028A83A2E3DA59F85B9821E2C
+   ```
+
+   That line is the key's fingerprint, its identifier. If yours is different, stop.
+
+2. **Trust the key.** Tell pacman to trust it:
+
+   ```bash wrap
+   sudo pacman-key --add hyprnux.gpg
+   sudo pacman-key --lsign-key BF3FA18AE63F226028A83A2E3DA59F85B9821E2C
+   ```
+
+3. **Add the repository to `pacman.conf`.** Add this to `/etc/pacman.conf`, above the line `[core]`. Hyprnux's own packages are found first, because pacman takes a package from the first repository that has it.
+
+   ```ini
+   [hyprnux-testing]
+   SigLevel = Required DatabaseRequired
+   Server = https://repo.hyprnux.org/$repo/os/$arch
+   ```
 
 ## Configuration
 
@@ -149,6 +198,7 @@ hyprctl getoption plugin:hyprglass:layers:enabled   # "set: true" once your valu
 | `blur_fold` | bool | `true` | Fewer blur passes with an identical look. Set to `false` to always run `blur_iterations` passes at the configured radius. |
 | `default_theme` | string | `dark` | Default theme: `dark` or `light` |
 | `default_preset` | string | `default` | Default preset name |
+| `events.geometry` | bool | `true` | Send `hyprglass>>geometry,ADDRESS,X,Y,W,H` on socket2 each time a floating window moves or resizes. Set to `false` if nothing reads it. |
 
 ### Overridable settings
 
@@ -189,17 +239,28 @@ Settings resolve through: **preset chain** (theme variant, shared, inherited) th
 | `focus_light_color` | color | `0xffffff00` | — | — | Color of the focus light; alpha sets how much it replaces white (0xRRGGBBAA) |
 | `frost` | float | `0.0` | — | — | The glass blurs further where other windows are behind it and stays clear over the wallpaper, `0` off. See [Frost](#frost) (0.0-1.0). Windows only |
 | `frost_blur` | float | `3.0` | — | — | Extra blur of the frost, in `blur_strength` units on top of it. Needs `frost` (0.5-3, at most 10: past about 3 the blur stops getting wider) |
+| `adaptive_mode` | string | `"pixel"` | — | — | `"pixel"`, `"uniform"` or `"local"`: how the glass keeps text readable. See [Text contrast](#text-contrast) |
+| `adaptive_contrast` | float | `0.0` | — | — | Contrast ratio the text must reach over the glass, `0` off (0-21) |
+| `adaptive_spread` | float | `200.0` | — | — | With `"local"`: how far the layer fades around a bright or dark area, in px (16-2000) |
+| `adaptive_floor` | float | `0.0` | — | — | Least `adaptive_color` laid over the glass (0.0-1.0) |
+| `adaptive_ceiling` | float | `0.9` | — | — | Most `adaptive_color` laid over the glass (0.0-1.0) |
+| `text_color` | color | — | `0xf5f5faff` | `0x0f0f17ff` | Color of the text on the glass (0xRRGGBBAA) |
+| `adaptive_color` | color | — | `0x0f0f17ff` | `0xf5f5faff` | Color laid over the glass: that of the surface the text is read on (0xRRGGBBAA) |
+| `accent_color` | color | — | — | — | Color `adaptive_color` is mixed toward (0xRRGGBBAA) |
+| `accent_mix` | float | `0.0` | — | — | How far `adaptive_color` moves toward `accent_color` (0.0-1.0) |
 | `brightness` | float | — | `0.82` | `1.12` | Brightness multiplier |
 | `contrast` | float | — | `0.90` | `0.92` | Contrast around midpoint |
 | `saturation` | float | — | `0.80` | `0.85` | Desaturation (0 = grayscale, 1 = full) |
 | `vibrancy` | float | — | `0.15` | `0.12` | Selective saturation boost |
 | `vibrancy_darkness` | float | — | `0.0` | `0.0` | Holds vibrancy back in dark areas: 0 boosts everywhere, 1 leaves black untouched, above 1 desaturates dark areas |
 | `adaptive_dim` | float | — | `0.4` | `0.0` | Dims bright areas behind the glass (white is white 0 -to- 1 white becomes black) |
-| `adaptive_boost` | float | — | `0.0` | `0.4` | Boosts dark areas behind the glass (black is black 0 -to- 1 black becomes white) |
+| `adaptive_boost` | float | — | `0.0` | `0.4` | Boosts dark areas behind the glass (0 black stays black, 1 black becomes grey, 2 white) |
 
 `—` in Global Default = falls through to per-theme default. `—` in Dark/Light = inherits global value.
 
-Ranges in parentheses are the usual span, not limits: only `blur_iterations`, `self_sample`, `focus_light`, `frost`, `fresnel_reflection`, `edge_thickness_px` (at most half the smaller side) and `edge_height` (at most 500) are clamped, and the built-in presets go past some of them (`glass` uses `refraction_strength = 8.0`).
+A negative value means "not set": the next level applies. For an angle, write `270`, not `-90`.
+
+Ranges in parentheses are the usual span, not limits: only `blur_iterations`, `self_sample`, `focus_light`, `frost`, `adaptive_contrast` (0-21), `adaptive_spread` (16-2000), `adaptive_floor`, `adaptive_ceiling` and `accent_mix` (0-1), `fresnel_reflection`, `edge_thickness_px` (at most half the smaller side) and `edge_height` (at most 500) are clamped, and the built-in presets go past some of them (`glass` uses `refraction_strength = 8.0`).
 
 #### Self sampling
 
@@ -352,6 +413,21 @@ hg.preset("terminal", { inherits = "clear", frost = 1.0 })
 
 **Cost:** none while `frost` is `0`, and none while the glass is clear over the wallpaper. While it is frosted, a little extra GPU work and a few MB of memory per glass window (freed once it is clear again), plus a few redrawn frames while it fades.
 
+#### Text contrast
+
+The glass gets a readability tint only where and when its text needs it: it stays as the style sets it over a dark wallpaper, and a layer comes over it when a window slides over something bright. `adaptive_contrast` sets how readable the text must be.
+
+```lua
+hg.preset("terminal", { inherits = "clear", adaptive_mode = "uniform", adaptive_contrast = 4.5 })
+hg.preset("accented", { inherits = "clear", adaptive_mode = "uniform", adaptive_contrast = 4.5, accent_color = 0x3584e4ff, accent_mix = 0.15 })
+```
+
+- `adaptive_mode`: `"pixel"` (default) adjusts each pixel, `"uniform"` one tint for the whole surface, `"local"` a tint per region
+- `adaptive_contrast`: the target, `4.5` is the usual value for body text, `0` off
+- `accent_color` and `accent_mix`: tint the layer toward an accent
+
+Every option and the details: [docs/adaptive-contrast.md](docs/adaptive-contrast.md).
+
 ### Layer surfaces
 
 The glass effect can be applied to layer surfaces (bars, docks, widgets). **Disabled by default.**
@@ -390,6 +466,37 @@ hg.layer("eww-bar", { shape = { inset = 6, radius = -1 } })
 hg.layer("quickshell:card", { shape = { inset = { 24, 0, 24, 0 }, radius = 16 } })
 ```
 
+**Popups:** `popups = { enabled = true }` also puts glass behind a glassed layer's popups, the menus and tooltips a dock or bar opens. Each popup gets its own glass, placed by `mask_mode` like a layer: a popup that requests blur gets glass exactly there, the others where their content is visible.
+
+- The `popups` table takes `enabled`, `preset`, `theme`, `mask_mode`, `mask_threshold` and `mask_feather`; `hg.layer` also takes `shape`, applied to each popup's box and never taken from the layer
+- An unset value takes the first one set in: `hg.layer(ns, { popups })`, `layers.popups`, `hg.layer(ns)`, `layers`
+- With `manage_blur` on, the glass replaces the `blur_popups` layer rule; with it off, a popup that rule blurs keeps Hyprland's blur and gets no glass
+- A closing popup fades out without glass
+
+```lua
+-- every menu of every glassed layer, one look
+hg.preset("menu", { inherits = "subtle", refraction_strength = 0.3, glass_opacity = 0.9 })
+hg.config({ layers = { enabled = true, popups = { enabled = true, preset = "menu", mask_threshold = 0.1 } } })
+```
+
+```lua
+-- per-layer tuning, every layer still glassed
+hg.config({ layers = { enabled = true, popups = { enabled = true } } })
+hg.layer("*")
+hg.layer("dock", { mask_feather = 0.45, popups = { mask_mode = "contour", mask_threshold = 0.15 } })          -- an outline per menu
+hg.layer("waybar", { preset = "subtle", popups = { preset = "clear", shape = { inset = 8, radius = 10 } } })  -- trims GTK's 8 px menu shadow
+hg.layer("quickshell:bar", { mask_mode = "region", popups = { mask_mode = "alpha" } })                      -- the bar requests blur, its menus do not
+hg.layer("debug-panel", { popups = { enabled = false } })                                                   -- glass on the panel, not on its menus
+hg.layer("waybar", { theme = "light" })                                                                          -- this bar follows the light theme, whatever default_theme says
+```
+
+```lua
+-- one layer's popups only, every layer still glassed
+hg.config({ layers = { enabled = true } })
+hg.layer("*")
+hg.layer("aerix:dock", { popups = { enabled = true } })
+```
+
 #### Per-layer settings
 
 Every layer gets glass until you list one. `hg.layer(namespace, { ... })` whitelists a layer namespace (`hyprctl layers` shows them) and sets what differs for it; once a namespace is listed, only the listed layers get glass.
@@ -403,7 +510,7 @@ hg.layer("swaync")
 hg.layer("quickshell:bezel", { preset = "ui", mask_threshold = 0.3 })
 hg.layer("quickshell:bar", { mask_mode = "region" })
 hg.layer("quickshell:notifications", { mask_mode = "contour", mask_threshold = 0.15 })
-hg.layer("dock", { mask_feather = 0.45 })
+hg.layer("dock", { mask_feather = 0.45, popups = { enabled = true } })           -- glass behind its menus too
 hg.layer("eww-bar", { shape = { inset = 6, radius = -1 } })                     -- pill, 6 px inside the layer
 hg.layer("quickshell:card", { shape = { inset = { 24, 0, 24, 0 }, radius = 16 } }) -- top, right, bottom, left
 hg.layer("debug-panel", { exclude = true })
@@ -412,11 +519,13 @@ hg.layer("debug-panel", { exclude = true })
 | Field | Type | Description |
 |---|---|---|
 | `preset` | string | Preset override for this layer |
+| `theme` | string | `"dark"` or `"light"`: the theme this layer uses, for its colors and `text_color`. `""` (default) = `default_theme`. Its popups follow it unless their own `popups` table sets one |
 | `mask_threshold` | float | Per-layer override of `layers.mask_threshold` |
 | `live_resample` | bool | Per-layer override of `layers.live_resample` |
 | `mask_mode` | string | `"auto"`, `"region"`, `"alpha"`, `"alpha_region"` or `"contour"`. Per-layer override of `layers.mask_mode` |
 | `mask_feather` | float | Per-layer override of `layers.mask_feather` |
 | `shape` | table | Fixed glass shape: `{ inset = px or { top, right, bottom, left }, radius = px }`, both optional (`0`); `radius = -1` = pill |
+| `popups` | table | `{ enabled, preset, theme, mask_mode, mask_threshold, mask_feather, shape }` for this layer's popups, see [Popups](#layer-surfaces) |
 | `exclude` | bool | Blacklist this namespace instead of whitelisting it |
 
 To tune one layer while every other layer keeps glass, whitelist them all with `hg.layer("*")`. It takes no settings: those for every layer go in the `layers` table of `hg.config`. `exclude` still wins over `"*"`.
@@ -441,6 +550,11 @@ Options of the `layers` table in `hg.config`.
 | `force_live_resample` | bool | `false` | Experimental: re-render layer glass every frame regardless of changes, ignoring `live_resample_fps`. Heavy GPU/battery cost |
 | `mask_mode` | string | `auto` | Where the glass goes: `auto` = where the app requests blur, else where content is visible; `region` = only where the app requests blur; `alpha` = only where content is visible; `alpha_region` = where content is visible inside the region the app requests; `contour` = where content is visible, with the edge following each shape the app draws |
 | `mask_feather` | float | `0` | Soft edges: glass fades in over this much alpha above `mask_threshold` (e.g. `0.45` for a rounded dock). `0` = hard edge. Ignored where the app requests a blur region |
+| `popups.enabled` | bool | `false` | Glass behind the popups (menus, tooltips) of glassed layers. Overridable per layer |
+| `popups.preset` | string | `""` | Preset for every layer's popups. `""` = the layer's preset |
+| `popups.mask_mode` | string | `""` | `mask_mode` for every layer's popups. `""` = the layer's |
+| `popups.mask_threshold` | float | `-1` | `mask_threshold` for every layer's popups. `-1` = the layer's |
+| `popups.mask_feather` | float | `-1` | `mask_feather` for every layer's popups. `-1` = the layer's |
 | `manage_blur` | bool | `true` | Replace Hyprland's own blur with glass on glassed layers (the `ignore_alpha` layer rule then has no effect, use `mask_threshold`). Set to `false` to keep Hyprland's blur |
 
 > Layer support hooks into Hyprland's internal render pipeline. This is version-sensitive and may break across Hyprland updates.
@@ -596,7 +710,7 @@ hyprctl -j hyprglass status      # same, as JSON
 hyprglass 0.9.1: active
   version check: match
   shaders: ready
-  windows: on   layers: hook missing   subsurfaces: off
+  windows: on   layers: hook missing   popups: off   subsurfaces: off
   hyprglass_item_v1 protocol: active
 ```
 
@@ -606,6 +720,7 @@ hyprglass 0.9.1: active
   "features": {
     "windows": {"enabled": true, "active": true, "reason": null},
     "layers": {"enabled": true, "active": false, "reason": "hook_missing"},
+    "popups": {"enabled": false, "active": false, "reason": "disabled"},
     "subsurfaces": {"enabled": false, "active": false, "reason": "disabled"}
   }
 }
@@ -619,9 +734,9 @@ hyprglass 0.9.1: active
 | `active` | `true` when at least one feature is active. |
 | `shaders` | `ready`, `pending` (compiled at the first glass draw) or `failed` (glass stays off until the plugin is reloaded). |
 | `itemProtocol` | `hyprglass_item_v1` is offered to clients. |
-| `features.*.enabled` | The setting: `enabled`, `layers.enabled`, `subsurfaces.enabled`. |
+| `features.*.enabled` | The setting: `enabled`, `layers.enabled`, `layers.popups.enabled` (or any `hg.layer` that enables popups), `subsurfaces.enabled`. |
 | `features.*.active` | The feature draws glass. `windows` is active with `enabled = false` while a window tagged `hyprglass_enabled` is open. |
-| `features.*.reason` | `null` when active, else `disabled`, `hook_missing` (after a Hyprland update, or another plugin hooked it first: reinstall or report it), `shaders_failed`, or for `subsurfaces`, `window_glass_off` (items only draw on windows that have glass). |
+| `features.*.reason` | `null` when active, else `disabled`, `hook_missing` (after a Hyprland update, or another plugin hooked it first: reinstall or report it), `shaders_failed`, for `popups`, `layers_off` (popups only draw on glassed layers), or for `subsurfaces`, `window_glass_off` (items only draw on windows that have glass). |
 
 A paused hyprglass (see [Troubleshooting](#troubleshooting)) draws nothing and has no `hyprctl hyprglass` command: `hyprctl hyprglass status` answers `unknown request`. `hyprctl plugin list` (or `hyprctl -j plugin list`) gives the reason as its description, `Paused (<reason>): <message>`, where `<reason>` is `hyprland_version`, `dependencies` or `duplicate`:
 
@@ -634,48 +749,13 @@ Plugin hyprglass by Hyprnux:
 
 ## Performance diagnostics
 
-Options of the `debug` table in `hg.config`.
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `mode` | string | `off` | `off`, `hints_only` (render pass hints only, no GL work — isolates render-pass cost), or `gl_work_only` (runs the GL pipeline but drops the live-blur hint — isolates pipeline cost from render-pass damage-expansion cost). For A/B GPU measurement; leave `off` for normal use. |
-| `timers` | bool | `false` | Time each pipeline stage on the GPU (`GL_EXT_disjoint_timer_query`) and report per-stage averages in `hyprctl hyprglass stats`. No effect if the driver doesn't support the extension. |
-
-```lua
-hg.config({ debug = { timers = true } })
-```
+`hyprctl hyprglass stats` shows per-monitor counters and, with `debug = { timers = true }`, the GPU time of each stage. `hyprctl hyprglass items` lists the live subsurface glass items.
 
 ```bash
-hyprctl hyprglass stats          # per-monitor counters and (if enabled) stage timers
-hyprctl hyprglass stats reset    # zero every counter and accumulated timer
-hyprctl -j hyprglass stats       # same, as JSON
+hyprctl hyprglass stats
 ```
 
-```
-hyprglass stats
-  stage timers: off (hg.config({ debug = { timers = true } }))
-
-  monitor        frames  win_draws  opaque_skip  win_hit  win_miss  win_defer  win_disc  layer_draws  layer_hit  layer_miss  layer_defer  sub_draws  sub_hit  sub_miss  sub_defer  xray_copy  xray_defer  xray_evict  blur_pass  sampled_mpx  glass_mpx  frost_build  contour_build
-  eDP-1            7212       3401         5122     3120       240         41         0         1560       1420          92            3        410      380        22          8          0           0           0       5520        41.30      18.77            0              0
-  eDP-1          per frame: 0.47 win draws, 0.22 layer draws, 0.06 sub draws, 0.77 blur passes, 0.006 sampled mpx, 0.003 glass mpx
-```
-
-`hyprctl hyprglass items` lists every live subsurface glass item (`hyprglass_item_v1` protocol), its resolved preset and the box/radii it last drew with:
-
-```bash
-hyprctl hyprglass items
-hyprctl -j hyprglass items       # same, as JSON
-```
-
-```
-hyprglass items
-  subsurfaces:enabled: on   hyprglass_item_v1 protocol: active
-
-  window                         monitor    shape     preset (requested -> resolved)
-  0x55f2a1b2c3d4 (kitty)         eDP-1      explicit  hx-frosted-menu (unknown) -> default
-      hint rect: 12.0,8.0 240.0x32.0px  radii 8.0,8.0,8.0,8.0 (logical px)
-      last drawn: box 620.0,140.0 480.0x64.0px  radii 16.0,16.0,16.0,16.0  roundingPower 2.00 (physical px)
-```
+Options, counters and examples: [docs/diagnostics.md](docs/diagnostics.md).
 
 ## Notes
 
@@ -738,6 +818,8 @@ systemctl --user revert wayland-wm@.service
 ```
 
 ## Contributing
+
+Rules for the README, commits and pull requests: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Branch | Builds against | Target it for |
 |---|---|---|

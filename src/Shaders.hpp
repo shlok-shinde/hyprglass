@@ -37,7 +37,8 @@ uniform sampler2D tex;
 uniform vec2 fullSize;
 uniform vec2 invFullSize;      // = 1.0 / fullSize, hoisted out of the per-pixel divisions below
 uniform vec4 radii;            // per-corner radius: top-left, top-right, bottom-right, bottom-left
-uniform vec2 uvPadding;
+uniform vec2 texUVOffset;      // box UV -> sample texture UV: the texture holds the box's part on screen, padded
+uniform vec2 texUVScale;
 
 uniform float refractionStrength;
 uniform float noiseStrength;
@@ -49,6 +50,14 @@ uniform float edgeThickness;
 uniform float invBezelWidthPx; // = 1.0 / (edgeThickness * minDim), hoisted per-draw (minDim: the glass box's smaller side)
 uniform vec3 tintColor;
 uniform float tintAlpha;
+uniform vec3 gainColor;   // the gain: a second layer over the tint
+uniform float gainAlpha;  // 0 when there is no gain
+// adaptive_mode = local: a small map of the backdrop (r: smoothed luminance, g: gain alpha), unit 4, over the box
+uniform int adaptiveLocal;             // 0 = the map is not read: the per-pixel luminance and gainAlpha apply
+uniform sampler2D adaptiveMap;
+uniform vec2 adaptiveMapSize;          // texels
+uniform vec2 adaptiveMapUVScale;       // box UV -> map UV: scale * uv + offset
+uniform vec2 adaptiveMapUVOffset;
 uniform float lensDistortion;
 uniform float lensMaxPx;       // unused (the old dome); see bodyLensPx
 uniform float bodyLensPx;      // body lens: how far (px) the backdrop is pulled in at the rim
@@ -103,7 +112,7 @@ uniform vec2 glassUVScale;
 uniform vec2 glassUVOffset;
 
 // Maps this fragment's own box UV into the sample texture's normalized space
-// before uvPadding is applied. Identity (offset 0, scale 1) unless the sample
+// before toTexUV(). Identity (offset 0, scale 1) unless the sample
 // texture covers a smaller area than this box — PROTOCOL_REGION layers only,
 // where the background is only ever sampled/blurred inside the blur region's
 // bounding box (see GlassRenderer::sampleBackground callers in GlassLayerSurface.cpp).
@@ -200,7 +209,7 @@ vec2 toSampleBoxUV(vec2 wuv) {
 }
 
 vec2 toTexUV(vec2 wuv) {
-    return wuv * (1.0 - 2.0 * uvPadding) + uvPadding;
+    return wuv * texUVScale + texUVOffset;
 }
 
 vec4 sampleBlurred(vec2 wuv) {
@@ -617,15 +626,26 @@ void main() {
     // window; a dark one is left as it is. adaptive_dim = how hard (1 = flat
     // at the ceiling).
     const float CEILING = 0.30;
-    float toned    = lum - max(lum - CEILING, 0.0) * adaptiveDim;
-    color *= brightness * (lum > 1e-4 ? toned / lum : 1.0);
+    float toneLum = lum;
+    float gainA   = gainAlpha;
+    if (adaptiveLocal != 0) {
+        // smooth, texel-centre aware interpolation of the map
+        vec2 st = clamp(uv * adaptiveMapUVScale + adaptiveMapUVOffset, 0.0, 1.0) * adaptiveMapSize - 0.5;
+        st = floor(st) + smoothstep(0.0, 1.0, fract(st));
+        vec2 mapped = texture(adaptiveMap, (st + 0.5) / adaptiveMapSize).rg;
+        toneLum = mapped.r;
+        gainA   = mapped.g;
+    }
+    float toned    = toneLum - max(toneLum - CEILING, 0.0) * adaptiveDim;
+    float toneGain = brightness * (toneLum > 1e-4 ? toned / toneLum : 1.0);
+    color *= toneGain;
     // Light mode, the mirror: a dark backdrop is lifted toward a floor by
     // mixing in white (milky, like Tahoe's light glass), so dark text stays
     // readable; a bright one is left as it is. adaptive_boost = how hard
     // (1 = nothing darker than the floor).
     const float FLOOR = 0.74;
     if (adaptiveBoost > 0.001) {
-        float l      = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        float l      = adaptiveLocal != 0 ? toneLum * toneGain : dot(color, vec3(0.2126, 0.7152, 0.0722));
         float lifted = l + max(FLOOR - l, 0.0) * adaptiveBoost;
         color = mix(color, vec3(1.0), clamp((lifted - l) / max(1.0 - l, 1e-3), 0.0, 1.0));
     }
@@ -641,6 +661,10 @@ void main() {
     // Tinted: more opaque, so what sits on the glass gets more contrast.
     if (tinted > 0.001)
         color = mix(color, tintedColor, tinted * 0.62);
+
+    // The automatic gain (adaptive_contrast), last: it is measured against all of the above.
+    // Keep in step with SurfaceContrast.cpp, which works out how much is needed.
+    color = mix(color, gainColor, gainA);
 
     // grain-free copy for the rim tints, so the grain does not speckle their hue
     vec3 tintSource = color;
@@ -1091,6 +1115,43 @@ void main() {
     float above  = texelFetch(tex, clamp(p + ivec2(0, -1), ivec2(0), last), 0).r;
     float below  = texelFetch(tex, clamp(p + ivec2(0, 1), ivec2(0), last), 0).r;
     fragColor = vec4(centre, vec2(right - left, below - above) / (2.0 * texelPx), 1.0);
+}
+)GLSL"},
+
+    // ----------------------------------------------------------------------------
+    // Contrast reduction (see ContrastMeter.hpp): a surface's blurred sample reduced to a grid
+    // of `cells`. Cell (i, j) of the target is the box's part [i/nx, (i+1)/nx) x [j/ny, (j+1)/ny):
+    // r, g, b its mean colour, a the share of it the sample covers (padding cleared past a
+    // screen edge counts as not covered).
+    // ----------------------------------------------------------------------------
+    {"contrastreduce.frag", R"GLSL(
+#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+uniform sampler2D tex;
+uniform vec2 boxUVOffset;    // box UV -> sample texture UV, as texUVOffset/texUVScale of the glass shader
+uniform vec2 boxUVScale;
+uniform vec2 cells;          // the grid: its cell (i, j) is the fragment (i, j)
+
+layout(location = 0) out vec4 fragColor;
+
+const int TAPS = 8;          // per axis and cell
+
+void main() {
+    vec2 cell = floor(gl_FragCoord.xy);
+    vec3 colorSum = vec3(0.0);
+    float coverSum = 0.0;
+    for (int j = 0; j < TAPS; j++) {
+        for (int i = 0; i < TAPS; i++) {
+            vec2 boxUV = (cell + (vec2(float(i), float(j)) + 0.5) / float(TAPS)) / cells;
+            vec4 texel = clamp(texture(tex, clamp(boxUV * boxUVScale + boxUVOffset, 0.001, 0.999)), 0.0, 1.0);
+            colorSum += texel.rgb;
+            coverSum += texel.a;
+        }
+    }
+
+    fragColor = vec4(colorSum / max(coverSum, 1e-4), coverSum / float(TAPS * TAPS));
 }
 )GLSL"},
 };

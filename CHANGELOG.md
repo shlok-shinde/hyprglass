@@ -1,4 +1,57 @@
 
+## [v1.3.0](https://github.com/Hyprnux/hyprglass/compare/v1.2.0...v1.3.0) - 2026-12-14
+
+### Chores
+
+* package the plugin for the Hyprnux repository
+
+### Documentation
+
+* rules for the GPU cost, code review, README and commits
+
+### Features
+
+* adaptive contrast for glass surfaces
+
+
+## [v1.2.0](https://github.com/Hyprnux/hyprglass/compare/v1.1.1...v1.2.0) - 2026-11-16
+
+### Bug Fixes
+
+* a negative tint, opacity or refraction falls back to the default
+* item glass works alongside other plugins and in a sandboxed Hyprland
+* a huge window, bar or menu no longer crashes Hyprland
+
+### Build System
+
+* update hyprland compatibility to v0.57.2
+* update hyprland compatibility to v0.57.1
+
+### Chores
+
+* **release:** v1.2.0 [skip ci]
+
+### Documentation
+
+* adaptive_boost describes what it really does
+
+### Features
+
+* a socket2 event for each move or resize of a floating window
+* glass behind the menus and tooltips of glassed bars ([#107](https://github.com/Hyprnux/hyprglass/issues/107))
+
+
+## [v1.1.1](https://github.com/Hyprnux/hyprglass/compare/v1.1.0...v1.1.1) - 2026-11-03
+
+### Bug Fixes
+
+* glass refreshes over video and other GPU-rendered backgrounds ([#102](https://github.com/Hyprnux/hyprglass/issues/102))
+
+### Chores
+
+* **release:** v1.1.1 [skip ci]
+
+
 ## [v1.1.0](https://github.com/Hyprnux/hyprglass/compare/v1.0.0...v1.1.0) - 2026-10-30
 
 ### Bug Fixes
@@ -8,6 +61,10 @@
 * a glass item that moves inside its window no longer keeps its old background
 * glassed layers and items no longer keep the monitor redrawing under an animated blur variant
 * glass lands in the right place on rotated and flipped monitors under Hyprland 0.57 ([#99](https://github.com/Hyprnux/hyprglass/issues/99))
+
+### Chores
+
+* **release:** v1.1.0 [skip ci]
 
 ### Code Refactoring
 

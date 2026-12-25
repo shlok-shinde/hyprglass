@@ -54,6 +54,24 @@ struct SLayerShape {
     float radius      = 0.0f;
 };
 
+// Layer glass settings at one level (a namespace, the global options, a layer or its popups);
+// nullopt = not set there, the next level decides.
+struct SSurfaceGlassSettings {
+    std::optional<std::string>    preset;
+    std::optional<bool>           themeDark;    // theme = "dark" (true) or "light" (false); unset = default_theme
+    std::optional<ELayerMaskMode> maskMode;
+    std::optional<float>          maskThreshold;
+    std::optional<float>          maskFeather;
+    std::optional<SLayerShape>    shape;
+    std::optional<bool>           liveResample; // layer only
+    std::optional<bool>           enabled;      // popups only
+};
+
+struct SLayerNamespaceSettings {
+    SSurfaceGlassSettings surface;
+    SSurfaceGlassSettings popups;
+};
+
 // Instrumentation mode (plugin:hyprglass:debug:mode). Isolates the render-pass
 // cost from the GL pipeline cost for A/B measurement: hints_only skips all GL
 // work in the pass elements while keeping their boundingBox/needsLiveBlur/
@@ -148,6 +166,15 @@ inline constexpr auto FOCUS_LIGHT           = "plugin:hyprglass:focus_light";
 inline constexpr auto FOCUS_LIGHT_COLOR     = "plugin:hyprglass:focus_light_color";
 inline constexpr auto FROST                 = "plugin:hyprglass:frost";
 inline constexpr auto FROST_BLUR            = "plugin:hyprglass:frost_blur";
+inline constexpr auto ADAPTIVE_MODE         = "plugin:hyprglass:adaptive_mode";
+inline constexpr auto ADAPTIVE_CONTRAST     = "plugin:hyprglass:adaptive_contrast";
+inline constexpr auto ADAPTIVE_SPREAD       = "plugin:hyprglass:adaptive_spread";
+inline constexpr auto ADAPTIVE_FLOOR        = "plugin:hyprglass:adaptive_floor";
+inline constexpr auto ADAPTIVE_CEILING      = "plugin:hyprglass:adaptive_ceiling";
+inline constexpr auto ADAPTIVE_COLOR        = "plugin:hyprglass:adaptive_color";
+inline constexpr auto TEXT_COLOR            = "plugin:hyprglass:text_color";
+inline constexpr auto ACCENT_COLOR          = "plugin:hyprglass:accent_color";
+inline constexpr auto ACCENT_MIX            = "plugin:hyprglass:accent_mix";
 
 // Layer surface support
 inline constexpr auto LAYERS_ENABLED            = "plugin:hyprglass:layers:enabled";
@@ -160,6 +187,12 @@ inline constexpr auto LAYERS_MASK_MODE                  = "plugin:hyprglass:laye
 // Alpha mask only: alpha range above mask_threshold over which layer glass fades in; 0 keeps the hard mask.
 inline constexpr auto LAYERS_MASK_FEATHER               = "plugin:hyprglass:layers:mask_feather";
 inline constexpr auto LAYERS_MANAGE_BLUR                = "plugin:hyprglass:layers:manage_blur";
+// Glass behind the popups (menus, tooltips) of glassed layers. "" and -1 take the layer's value.
+inline constexpr auto LAYERS_POPUPS_ENABLED             = "plugin:hyprglass:layers:popups:enabled";
+inline constexpr auto LAYERS_POPUPS_PRESET              = "plugin:hyprglass:layers:popups:preset";
+inline constexpr auto LAYERS_POPUPS_MASK_MODE           = "plugin:hyprglass:layers:popups:mask_mode";
+inline constexpr auto LAYERS_POPUPS_MASK_THRESHOLD      = "plugin:hyprglass:layers:popups:mask_threshold";
+inline constexpr auto LAYERS_POPUPS_MASK_FEATHER        = "plugin:hyprglass:layers:popups:mask_feather";
 
 // Subsurface item glass support (see GlassSubsurfaceState).
 // Preset resolution: subsurfaces:preset -> layers:preset (if set) -> window default preset.
@@ -176,6 +209,9 @@ inline constexpr auto SUBSURFACES_RADIUS  = "plugin:hyprglass:subsurfaces:radius
 inline constexpr auto WINDOWS_BACKGROUND_CACHE  = "plugin:hyprglass:windows:background_cache";
 inline constexpr auto WINDOWS_LIVE_RESAMPLE     = "plugin:hyprglass:windows:live_resample";
 inline constexpr auto WINDOWS_LIVE_RESAMPLE_FPS = "plugin:hyprglass:windows:live_resample_fps";
+
+// Socket2 line on every floating window move or resize (GeometryEvents).
+inline constexpr auto EVENTS_GEOMETRY = "plugin:hyprglass:events:geometry";
 
 // Overridable — dark theme overrides
 inline constexpr auto DARK_BLUR_STRENGTH        = "plugin:hyprglass:dark:blur_strength";
@@ -216,6 +252,15 @@ inline constexpr auto DARK_FOCUS_LIGHT          = "plugin:hyprglass:dark:focus_l
 inline constexpr auto DARK_FOCUS_LIGHT_COLOR    = "plugin:hyprglass:dark:focus_light_color";
 inline constexpr auto DARK_FROST                = "plugin:hyprglass:dark:frost";
 inline constexpr auto DARK_FROST_BLUR           = "plugin:hyprglass:dark:frost_blur";
+inline constexpr auto DARK_ADAPTIVE_MODE        = "plugin:hyprglass:dark:adaptive_mode";
+inline constexpr auto DARK_ADAPTIVE_CONTRAST    = "plugin:hyprglass:dark:adaptive_contrast";
+inline constexpr auto DARK_ADAPTIVE_SPREAD      = "plugin:hyprglass:dark:adaptive_spread";
+inline constexpr auto DARK_ADAPTIVE_FLOOR       = "plugin:hyprglass:dark:adaptive_floor";
+inline constexpr auto DARK_ADAPTIVE_CEILING     = "plugin:hyprglass:dark:adaptive_ceiling";
+inline constexpr auto DARK_ADAPTIVE_COLOR       = "plugin:hyprglass:dark:adaptive_color";
+inline constexpr auto DARK_TEXT_COLOR           = "plugin:hyprglass:dark:text_color";
+inline constexpr auto DARK_ACCENT_COLOR         = "plugin:hyprglass:dark:accent_color";
+inline constexpr auto DARK_ACCENT_MIX           = "plugin:hyprglass:dark:accent_mix";
 
 // Overridable — light theme overrides
 inline constexpr auto LIGHT_BLUR_STRENGTH        = "plugin:hyprglass:light:blur_strength";
@@ -256,8 +301,30 @@ inline constexpr auto LIGHT_FOCUS_LIGHT          = "plugin:hyprglass:light:focus
 inline constexpr auto LIGHT_FOCUS_LIGHT_COLOR    = "plugin:hyprglass:light:focus_light_color";
 inline constexpr auto LIGHT_FROST               = "plugin:hyprglass:light:frost";
 inline constexpr auto LIGHT_FROST_BLUR          = "plugin:hyprglass:light:frost_blur";
+inline constexpr auto LIGHT_ADAPTIVE_MODE       = "plugin:hyprglass:light:adaptive_mode";
+inline constexpr auto LIGHT_ADAPTIVE_CONTRAST   = "plugin:hyprglass:light:adaptive_contrast";
+inline constexpr auto LIGHT_ADAPTIVE_SPREAD     = "plugin:hyprglass:light:adaptive_spread";
+inline constexpr auto LIGHT_ADAPTIVE_FLOOR      = "plugin:hyprglass:light:adaptive_floor";
+inline constexpr auto LIGHT_ADAPTIVE_CEILING    = "plugin:hyprglass:light:adaptive_ceiling";
+inline constexpr auto LIGHT_ADAPTIVE_COLOR      = "plugin:hyprglass:light:adaptive_color";
+inline constexpr auto LIGHT_TEXT_COLOR          = "plugin:hyprglass:light:text_color";
+inline constexpr auto LIGHT_ACCENT_COLOR        = "plugin:hyprglass:light:accent_color";
+inline constexpr auto LIGHT_ACCENT_MIX          = "plugin:hyprglass:light:accent_mix";
 
 } // namespace ConfigKeys
+
+// A Hyprland string key, read through its reported type.
+struct StringConfigPtr {
+    void* const*          dataptr = nullptr;
+    const std::type_info* type    = nullptr;
+};
+
+// adaptive_mode: how the glass keeps text readable. PIXEL: adaptive_dim and adaptive_boost per pixel, nothing
+// measured (the default). UNIFORM: one gain alpha per surface, raised until adaptive_contrast is reached.
+// LOCAL: a gain alpha, and dim and boost, per region of the surface.
+enum class EAdaptiveMode { PIXEL, UNIFORM, LOCAL };
+
+[[nodiscard]] std::optional<EAdaptiveMode> parseAdaptiveMode(std::string_view value);
 
 // Cached pointers for a single config layer (built-in dark/light/global)
 struct SOverridableConfig {
@@ -299,6 +366,15 @@ struct SOverridableConfig {
     Config::INTEGER* const* focusLightColor     = nullptr;
     Config::FLOAT* const*   frost               = nullptr;
     Config::FLOAT* const*   frostBlur           = nullptr;
+    StringConfigPtr         adaptiveMode;
+    Config::FLOAT* const*   adaptiveContrast    = nullptr;
+    Config::FLOAT* const*   adaptiveSpread      = nullptr;
+    Config::FLOAT* const*   adaptiveFloor       = nullptr;
+    Config::FLOAT* const*   adaptiveCeiling     = nullptr;
+    Config::INTEGER* const* adaptiveColor       = nullptr;
+    Config::INTEGER* const* textColor           = nullptr;
+    Config::INTEGER* const* accentColor         = nullptr;
+    Config::FLOAT* const*   accentMix           = nullptr;
 };
 
 // Plain values for a user-defined preset layer (all sentinel = not set → inherit)
@@ -341,6 +417,15 @@ struct SPresetValues {
     int64_t focusLightColor    = SENTINEL_INT;
     float   frost              = static_cast<float>(SENTINEL_FLOAT);
     float   frostBlur          = static_cast<float>(SENTINEL_FLOAT);
+    int64_t adaptiveMode       = SENTINEL_INT; // an EAdaptiveMode
+    float   adaptiveContrast   = static_cast<float>(SENTINEL_FLOAT);
+    float   adaptiveSpread     = static_cast<float>(SENTINEL_FLOAT);
+    float   adaptiveFloor      = static_cast<float>(SENTINEL_FLOAT);
+    float   adaptiveCeiling    = static_cast<float>(SENTINEL_FLOAT);
+    int64_t adaptiveColor      = SENTINEL_INT;
+    int64_t textColor          = SENTINEL_INT;
+    int64_t accentColor        = SENTINEL_INT;
+    float   accentMix          = static_cast<float>(SENTINEL_FLOAT);
 };
 
 struct SCustomPreset {
@@ -349,11 +434,6 @@ struct SCustomPreset {
     SPresetValues shared;
     SPresetValues dark;
     SPresetValues light;
-};
-
-struct StringConfigPtr {
-    void* const*          dataptr = nullptr;
-    const std::type_info* type    = nullptr;
 };
 
 inline std::string_view readStringConfig(const StringConfigPtr& ptr) {
@@ -424,6 +504,13 @@ struct SPluginConfig {
     StringConfigPtr         layersMaskMode;
     Config::FLOAT* const*   layersMaskFeather             = nullptr;
     Config::BOOL* const*    layersManageBlur              = nullptr;
+    struct {
+        Config::BOOL* const*  enabled = nullptr;
+        StringConfigPtr       preset;
+        StringConfigPtr       maskMode;
+        Config::FLOAT* const* maskThreshold = nullptr;
+        Config::FLOAT* const* maskFeather   = nullptr;
+    } layersPopups;
 
     Config::BOOL* const*    subsurfacesEnabled = nullptr;
     StringConfigPtr         subsurfacesPreset;
@@ -432,6 +519,8 @@ struct SPluginConfig {
     Config::BOOL* const*    windowsBackgroundCache = nullptr;
     Config::BOOL* const*    windowsLiveResample    = nullptr;
     Config::INTEGER* const* windowsLiveResampleFps = nullptr;
+
+    Config::BOOL* const* eventsGeometry = nullptr;
 
     SOverridableConfig global;
     SOverridableConfig dark;
@@ -459,11 +548,23 @@ struct SResolveContext {
     Config::INTEGER* const* SOverridableConfig::* configField,
     int64_t hardcodedDefault = SENTINEL_INT);
 
+// adaptive_mode through the same chain as the numeric keys. A value that is not a mode name is skipped, so a
+// bad one leaves the inherited mode.
+[[nodiscard]] EAdaptiveMode resolveAdaptiveMode(const SResolveContext& context);
+
 // True when any tier can resolve self_sample above 0. Answers "could a window
 // sample itself" without a window at hand, so the surface observer can stay
 // unarmed on the default config.
 [[nodiscard]] bool anySelfSampleConfigured(const SPluginConfig&                                  config,
                                            const std::unordered_map<std::string, SCustomPreset>& customPresets);
+
+// The layers (popups = false) or layers.popups options as one settings level. Read on every
+// call: `hyprctl eval` changes the values without a reload.
+[[nodiscard]] SSurfaceGlassSettings globalLayerSettings(const SPluginConfig& config, bool popups);
+
+// True when layers.popups.enabled or any hg.layer popups block turns popup glass on.
+[[nodiscard]] bool anyPopupGlassConfigured(const SPluginConfig&                                            config,
+                                           const std::unordered_map<std::string, SLayerNamespaceSettings>& namespaceSettings);
 
 void registerConfig(HANDLE handle);
 void initConfigPointers(HANDLE handle, SPluginConfig& config);

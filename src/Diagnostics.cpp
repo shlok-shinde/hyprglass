@@ -298,14 +298,16 @@ std::string formatStats(IPC::Socket1::eOutputFormat format) {
                 "\"layerGlassDraws\": {}, \"layerCacheHits\": {}, \"layerCacheMisses\": {}, \"layerDeferredResamples\": {}, "
                 "\"subsurfaceGlassDraws\": {}, \"subsurfaceCacheHits\": {}, \"subsurfaceCacheMisses\": {}, \"subsurfaceDeferredResamples\": {}, "
                 "\"xrayCopies\": {}, \"xrayDeferredResamples\": {}, \"xrayEvictions\": {}, "
-                "\"frostRebuilds\": {}, \"contourRebuilds\": {}, \"blurPasses\": {}, "
+                "\"frostRebuilds\": {}, \"contourRebuilds\": {}, \"contrastPasses\": {}, \"contrastReadbacks\": {}, \"contrastGainMin\": {:.3f}, \"contrastGainMax\": {:.3f}, \"blurPasses\": {}, "
                 "\"sampledMegapixels\": {:.3f}, \"glassMegapixels\": {:.3f}, \"stageTimersAvgMicroseconds\": {{",
                 escapeJSONStrings(monitorLabel(id)), counters.frames, counters.windowGlassDraws, counters.windowOpaqueSkipped,
                 counters.windowCacheHits, counters.windowCacheMisses, counters.windowDeferredResamples, counters.windowPassDiscarded,
                 counters.layerGlassDraws, counters.layerCacheHits, counters.layerCacheMisses, counters.layerDeferredResamples,
                 counters.subsurfaceGlassDraws, counters.subsurfaceCacheHits, counters.subsurfaceCacheMisses, counters.subsurfaceDeferredResamples,
                 counters.xrayCopies, counters.xrayDeferredResamples, counters.xrayEvictions,
-                counters.frostRebuilds, counters.contourRebuilds, counters.blurPasses, counters.sampledMegapixels, counters.glassMegapixels);
+                counters.frostRebuilds, counters.contourRebuilds, counters.contrastPasses, counters.contrastReadbacks, counters.contrastGainMin,
+                counters.contrastGainMax, counters.blurPasses,
+                counters.sampledMegapixels, counters.glassMegapixels);
 
             const auto& stageNanoseconds = stageNanosecondsFor(id);
             for (size_t i = 0; i < STAGE_COUNT; i++) {
@@ -335,20 +337,21 @@ std::string formatStats(IPC::Socket1::eOutputFormat format) {
         out += "  (no frames recorded yet)\n";
 
     out += std::format(
-        "\n  {:<14} {:>8} {:>10} {:>12} {:>9} {:>9} {:>10} {:>9} {:>12} {:>10} {:>10} {:>11} {:>10} {:>12} {:>11} {:>11} {:>10} {:>11} {:>11} {:>10} {:>12} {:>11} {:>11} {:>13}\n",
+        "\n  {:<14} {:>8} {:>10} {:>12} {:>9} {:>9} {:>10} {:>9} {:>12} {:>10} {:>10} {:>11} {:>10} {:>12} {:>11} {:>11} {:>10} {:>11} {:>11} {:>10} {:>12} {:>11} {:>11} {:>13} {:>14} {:>14}\n",
         "monitor", "frames", "win_draws", "opaque_skip", "win_hit", "win_miss", "win_defer", "win_disc", "layer_draws", "layer_hit",
         "layer_miss", "layer_defer", "sub_draws", "sub_hit", "sub_miss", "sub_defer", "xray_copy", "xray_defer", "xray_evict", "blur_pass",
-        "sampled_mpx", "glass_mpx", "frost_build", "contour_build");
+        "sampled_mpx", "glass_mpx", "frost_build", "contour_build", "contrast_pass", "contrast_read");
 
     for (const auto& [id, counters] : s_counters) {
         out += std::format(
-            "  {:<14} {:>8} {:>10} {:>12} {:>9} {:>9} {:>10} {:>9} {:>12} {:>10} {:>10} {:>11} {:>10} {:>12} {:>11} {:>11} {:>10} {:>11} {:>11} {:>10} {:>12.2f} {:>11.2f} {:>11} {:>13}\n",
+            "  {:<14} {:>8} {:>10} {:>12} {:>9} {:>9} {:>10} {:>9} {:>12} {:>10} {:>10} {:>11} {:>10} {:>12} {:>11} {:>11} {:>10} {:>11} {:>11} {:>10} {:>12.2f} {:>11.2f} {:>11} {:>13} {:>14} {:>14}\n",
             monitorLabel(id), counters.frames, counters.windowGlassDraws, counters.windowOpaqueSkipped, counters.windowCacheHits,
             counters.windowCacheMisses, counters.windowDeferredResamples, counters.windowPassDiscarded, counters.layerGlassDraws,
             counters.layerCacheHits, counters.layerCacheMisses, counters.layerDeferredResamples,
             counters.subsurfaceGlassDraws, counters.subsurfaceCacheHits, counters.subsurfaceCacheMisses, counters.subsurfaceDeferredResamples,
             counters.xrayCopies, counters.xrayDeferredResamples, counters.xrayEvictions,
-            counters.blurPasses, counters.sampledMegapixels, counters.glassMegapixels, counters.frostRebuilds, counters.contourRebuilds);
+            counters.blurPasses, counters.sampledMegapixels, counters.glassMegapixels, counters.frostRebuilds, counters.contourRebuilds,
+            counters.contrastPasses, counters.contrastReadbacks);
 
         if (counters.frames > 0) {
             const double frames = static_cast<double>(counters.frames);
@@ -357,6 +360,10 @@ std::string formatStats(IPC::Socket1::eOutputFormat format) {
                 "", static_cast<double>(counters.windowGlassDraws) / frames, static_cast<double>(counters.layerGlassDraws) / frames,
                 static_cast<double>(counters.subsurfaceGlassDraws) / frames, static_cast<double>(counters.blurPasses) / frames,
                 counters.sampledMegapixels / frames, counters.glassMegapixels / frames);
+
+            if (counters.contrastPasses > 0 || counters.contrastGainMax >= 0.0f)
+                out += std::format("  {:<14} gain alpha, last frame: min {:.3f} max {:.3f} (-1: none drawn)\n", "", counters.contrastGainMin,
+                                   counters.contrastGainMax);
 
             if (timersOn && timersReady) {
                 const auto& stageNanoseconds = stageNanosecondsFor(id);
@@ -420,6 +427,16 @@ std::string formatStatus(IPC::Socket1::eOutputFormat format) {
     if (subsurfaces.active() && !windows.active())
         subsurfaces.reason = "window_glass_off";
 
+    // Popup glass rides on layer glass and on the CRenderPass::add hook.
+    SFeatureStatus popups;
+    popups.enabled = anyPopupGlassConfigured(config, g_pGlobalState->layerNamespaceSettings);
+    if (!popups.enabled)
+        popups.reason = "disabled";
+    else if (!layers.active())
+        popups.reason = layers.reason == "disabled" ? "layers_off" : layers.reason;
+    else if (!g_pGlobalState->renderPassAddHook)
+        popups.reason = "hook_missing";
+
     const bool active = windows.active() || layers.active() || subsurfaces.active();
 
     if (format == IPC::Socket1::eOutputFormat::FORMAT_JSON) {
@@ -428,9 +445,9 @@ std::string formatStatus(IPC::Socket1::eOutputFormat format) {
                                status.active() ? std::string("null") : std::format("\"{}\"", status.reason));
         };
         return std::format("{{\n  \"schema\": {}, \"version\": \"{}\", \"versionCheck\": \"{}\", \"active\": {}, \"shaders\": \"{}\", \"itemProtocol\": {},\n"
-                           "  \"features\": {{\n    \"windows\": {},\n    \"layers\": {},\n    \"subsurfaces\": {}\n  }}\n}}\n",
+                           "  \"features\": {{\n    \"windows\": {},\n    \"layers\": {},\n    \"popups\": {},\n    \"subsurfaces\": {}\n  }}\n}}\n",
                            STATUS_SCHEMA, escapeJSONStrings(std::string(PLUGIN_VERSION)), g_pGlobalState->versionCheck, active ? "true" : "false", shaders,
-                           protocolActive ? "true" : "false", featureJson(windows), featureJson(layers), featureJson(subsurfaces));
+                           protocolActive ? "true" : "false", featureJson(windows), featureJson(layers), featureJson(popups), featureJson(subsurfaces));
     }
 
     auto featureText = [](const SFeatureStatus& status) {
@@ -446,7 +463,7 @@ std::string formatStatus(IPC::Socket1::eOutputFormat format) {
     std::string out = std::format("hyprglass {}: {}\n", PLUGIN_VERSION, active ? "active" : "inactive");
     out += std::format("  version check: {}\n", g_pGlobalState->versionCheck);
     out += std::format("  shaders: {}\n", shaders);
-    out += std::format("  windows: {}   layers: {}   subsurfaces: {}\n", featureText(windows), featureText(layers), featureText(subsurfaces));
+    out += std::format("  windows: {}   layers: {}   popups: {}   subsurfaces: {}\n", featureText(windows), featureText(layers), featureText(popups), featureText(subsurfaces));
     out += std::format("  hyprglass_item_v1 protocol: {}\n", protocolActive ? "active" : "inactive");
     return out;
 }
@@ -456,7 +473,12 @@ SP<IPC::Socket1::SCommand> s_command;
 } // namespace
 
 void recordFrame(MONITORID monitor) {
-    countersFor(monitor).frames++;
+    auto& counters = countersFor(monitor);
+    counters.contrastGainMin = counters.frameGainMax >= 0.0f ? counters.frameGainMin : -1.0f;
+    counters.contrastGainMax = counters.frameGainMax;
+    counters.frameGainMin    = 2.0f;
+    counters.frameGainMax    = -1.0f;
+    counters.frames++;
 }
 
 void recordWindowGlassDraw(MONITORID monitor) {
@@ -533,6 +555,20 @@ void recordFrostRebuild(MONITORID monitor) {
 
 void recordContourRebuild(MONITORID monitor) {
     countersFor(monitor).contourRebuilds++;
+}
+
+void recordContrastPass(MONITORID monitor) {
+    countersFor(monitor).contrastPasses++;
+}
+
+void recordContrastReadback(MONITORID monitor) {
+    countersFor(monitor).contrastReadbacks++;
+}
+
+void recordContrastGain(MONITORID monitor, float lowest, float highest) {
+    auto& counters = countersFor(monitor);
+    counters.frameGainMin = std::min(counters.frameGainMin, lowest);
+    counters.frameGainMax = std::max(counters.frameGainMax, highest);
 }
 
 void recordBlurPasses(MONITORID monitor, uint64_t passes) {

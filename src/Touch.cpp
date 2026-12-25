@@ -202,13 +202,10 @@ namespace {
     // The short side of a layer's pane. With mask_mode = alpha_region the layer reaches
     // past its pane (a dock's grown icons): the region is what says how big that is.
     float layerPx(const PHLLS& layer) {
-        for (const auto& [raw, state] : g_pGlobalState->layerSurfaces) {
-            if (!state || state->getLayerSurface() != layer)
-                continue;
-            if (const auto pane = state->paneBoxGlobal())
+        const auto& states = g_pGlobalState->layerSurfaces;
+        if (const auto it = states.find({layer.get(), nullptr}); it != states.end() && it->second && it->second->getLayerSurface() == layer)
+            if (const auto pane = it->second->paneBoxGlobal())
                 return shortSide(pane->size());
-            break;
-        }
         return shortSide(layer->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT));
     }
 

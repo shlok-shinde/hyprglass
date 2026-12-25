@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ContrastMeter.hpp"
 #include "Frost.hpp"
 #include "GlassRenderer.hpp"
 #include "PluginConfig.hpp"
@@ -75,7 +76,7 @@ class CGlassDecoration : public IHyprWindowDecoration {
   private:
     PHLWINDOWREF m_window;
     SP<Render::IFramebuffer> m_sampleFramebuffer;
-    Vector2D     m_samplePaddingRatio;
+    GlassRenderer::SSampleMap m_sampleMap;
 
     // Last geometry seen in updateWindow(), to detect real moves/resizes
     Vector2D m_lastPosition;
@@ -137,6 +138,9 @@ class CGlassDecoration : public IHyprWindowDecoration {
 
     // Damages the glass box only: frost changes how the cached sample is drawn, not the sample.
     void damageFrost();
+
+    // The measured backdrop and the eased gain alpha (see ContrastMeter.hpp).
+    SurfaceContrast::CContrastMeter m_contrast;
 
     // Frame serial the last glass element was queued for, and its index in that
     // frame. Hyprland renders a floating window over fullscreen more than once
